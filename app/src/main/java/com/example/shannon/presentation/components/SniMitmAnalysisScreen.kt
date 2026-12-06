@@ -187,7 +187,7 @@ private fun VariantCard(result: SniVariantResult) {
                 result.sniValue?.let {
                     TechnicalLine(context.getString(R.string.sni_label), it)
                 } ?: TechnicalLine(context.getString(R.string.sni_label), context.getString(R.string.sni_not_sent))
-                result.ipAddress?.let { TechnicalLine(context.getString(R.string.overview_private_ip_short), it) }
+                result.ipAddress?.let { TechnicalLine(context.getString(R.string.common_ip), it) }
                 TechnicalLine(context.getString(R.string.stage_dns), if (result.dnsResolved) context.getString(R.string.sni_dns_resolved) else context.getString(R.string.protocol_status_failed))
                 TechnicalLine(
                     context.getString(R.string.stage_tcp),

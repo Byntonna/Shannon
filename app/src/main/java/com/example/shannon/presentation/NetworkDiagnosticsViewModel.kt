@@ -6,10 +6,15 @@ import androidx.lifecycle.ViewModelProvider
 import com.example.shannon.ShannonApplication
 import androidx.lifecycle.viewModelScope
 import com.example.shannon.R
+import com.example.shannon.data.AppSettingsStore
+import com.example.shannon.data.DashboardStatusCodec
 import com.example.shannon.data.HomeDashboardStatusStore
 import com.example.shannon.millisecondsText
 import com.example.shannon.portScanSummaryText
 import com.example.shannon.titleResId
+import com.example.shannon.domain.model.AppLanguage
+import com.example.shannon.domain.model.AppSettings
+import com.example.shannon.domain.model.AppThemeMode
 import com.example.shannon.domain.model.ConnectivityTargetPreset
 import com.example.shannon.domain.model.DnsAnalysisResult
 import com.example.shannon.domain.model.DnsAnalysisStatus
@@ -82,10 +87,13 @@ class NetworkDiagnosticsViewModel(
     private val runTraceroute: RunTracerouteUseCase,
     private val exportDiagnosticReport: ExportReportUseCase,
     private val homeDashboardStatusStore: HomeDashboardStatusStore,
+    private val appSettingsStore: AppSettingsStore,
 ) : ViewModel() {
     companion object {
         private const val MaxPingPacketCount = 50
     }
+
+    val appSettings: StateFlow<AppSettings> = appSettingsStore.settings
 
     private val _uiState = MutableStateFlow(DiagnosticsUiState())
     val uiState: StateFlow<DiagnosticsUiState> = _uiState.asStateFlow()
@@ -102,6 +110,7 @@ class NetworkDiagnosticsViewModel(
     private var pingJob: Job? = null
     private var tracerouteJob: Job? = null
     private var homeSummaryJob: Job? = null
+    private var lastObservedLocaleTags: String? = null
 
     init {
         refreshOverview()
@@ -117,7 +126,20 @@ class NetworkDiagnosticsViewModel(
     }
 
     fun openScreen(destination: DiagnosticsDestination) {
-        _uiState.update { it.copy(currentScreen = destination) }
+        _uiState.update { state ->
+            if (destination == state.currentScreen) {
+                state
+            } else {
+                state.copy(
+                    currentScreen = destination,
+                    backStack = if (destination == DiagnosticsDestination.Home) {
+                        emptyList()
+                    } else {
+                        state.backStack + state.currentScreen
+                    },
+                )
+            }
+        }
         when (destination) {
             DiagnosticsDestination.Home -> Unit
             DiagnosticsDestination.HomeSummary -> Unit
@@ -152,6 +174,7 @@ class NetworkDiagnosticsViewModel(
             DiagnosticsDestination.PingDiagnostics -> Unit
             DiagnosticsDestination.TracerouteDiagnostics -> Unit
             DiagnosticsDestination.ReportExport -> Unit
+            DiagnosticsDestination.Settings -> Unit
             DiagnosticsDestination.About -> Unit
             DiagnosticsDestination.WhitelistZoneCheck -> {
                 if (_uiState.value.whitelistZoneCheckResult == null &&
@@ -294,7 +317,13 @@ class NetworkDiagnosticsViewModel(
     }
 
     fun goBack() {
-        _uiState.update { it.copy(currentScreen = DiagnosticsDestination.Home) }
+        _uiState.update { state ->
+            val previous = state.backStack.lastOrNull() ?: DiagnosticsDestination.Home
+            state.copy(
+                currentScreen = previous,
+                backStack = state.backStack.dropLast(1),
+            )
+        }
     }
 
     fun launchProtocolAnalysis() {
@@ -963,12 +992,14 @@ class NetworkDiagnosticsViewModel(
                 key = HomeDashboardStatusKey.ConnectivityTest,
                 text = appContext.getString(R.string.status_ok),
                 tone = HomeDashboardStatusTone.Positive,
+                storageToken = DashboardStatusCodec.TOKEN_OK,
             )
         } else {
             HomeDashboardStatus(
                 key = HomeDashboardStatusKey.ConnectivityTest,
                 text = failedStep.stage,
                 tone = HomeDashboardStatusTone.Warning,
+                storageToken = DashboardStatusCodec.stage(failedStep.stage),
             )
         }
     }
@@ -976,88 +1007,167 @@ class NetworkDiagnosticsViewModel(
     private fun websiteDashboardStatus(results: List<WebsiteAccessibilityResult>): HomeDashboardStatus {
         val limitedCount = results.count { it.status.toOutcome() == WebsiteAccessibilityOutcome.Limited }
         val unstableCount = results.count { it.status.toOutcome() == WebsiteAccessibilityOutcome.Unstable }
-        val (text, tone) = when {
-            limitedCount > 0 -> {
-                appContext.getString(R.string.home_websites_status_limited, limitedCount) to
-                    HomeDashboardStatusTone.Error
-            }
-            unstableCount > 0 -> {
-                appContext.getString(R.string.home_websites_status_unstable, unstableCount) to
-                    HomeDashboardStatusTone.Warning
-            }
-            else -> appContext.getString(R.string.status_ok) to HomeDashboardStatusTone.Positive
+        val (text, tone, token) = when {
+            limitedCount > 0 -> Triple(
+                appContext.getString(R.string.home_websites_status_limited, limitedCount),
+                HomeDashboardStatusTone.Error,
+                DashboardStatusCodec.websitesLimited(limitedCount),
+            )
+            unstableCount > 0 -> Triple(
+                appContext.getString(R.string.home_websites_status_unstable, unstableCount),
+                HomeDashboardStatusTone.Warning,
+                DashboardStatusCodec.websitesUnstable(unstableCount),
+            )
+            else -> Triple(
+                appContext.getString(R.string.status_ok),
+                HomeDashboardStatusTone.Positive,
+                DashboardStatusCodec.TOKEN_OK,
+            )
         }
         return HomeDashboardStatus(
             key = HomeDashboardStatusKey.WebsiteAccessibility,
             text = text,
             tone = tone,
+            storageToken = token,
         )
     }
 
     private fun whitelistDashboardStatus(result: WhitelistZoneCheckResult): HomeDashboardStatus {
-        val (text, tone) = when (result.verdict) {
-            WhitelistZoneVerdict.InWhitelistZone -> {
-                appContext.getString(R.string.whitelist_home_status_in_zone) to HomeDashboardStatusTone.Error
-            }
-            WhitelistZoneVerdict.OutsideWhitelistZone -> {
-                appContext.getString(R.string.whitelist_home_status_outside_zone) to HomeDashboardStatusTone.Positive
-            }
-            WhitelistZoneVerdict.NoWhitelistDetectedButReferenceBlocked -> {
-                appContext.getString(R.string.whitelist_home_status_reference_blocked) to HomeDashboardStatusTone.Warning
-            }
-            WhitelistZoneVerdict.Inconclusive -> {
-                appContext.getString(R.string.whitelist_home_status_inconclusive) to HomeDashboardStatusTone.Neutral
-            }
+        val (text, tone, token) = when (result.verdict) {
+            WhitelistZoneVerdict.InWhitelistZone -> Triple(
+                appContext.getString(R.string.whitelist_home_status_in_zone),
+                HomeDashboardStatusTone.Error,
+                DashboardStatusCodec.TOKEN_WHITELIST_IN_ZONE,
+            )
+            WhitelistZoneVerdict.OutsideWhitelistZone -> Triple(
+                appContext.getString(R.string.whitelist_home_status_outside_zone),
+                HomeDashboardStatusTone.Positive,
+                DashboardStatusCodec.TOKEN_WHITELIST_OUTSIDE,
+            )
+            WhitelistZoneVerdict.NoWhitelistDetectedButReferenceBlocked -> Triple(
+                appContext.getString(R.string.whitelist_home_status_reference_blocked),
+                HomeDashboardStatusTone.Warning,
+                DashboardStatusCodec.TOKEN_WHITELIST_REF_BLOCKED,
+            )
+            WhitelistZoneVerdict.Inconclusive -> Triple(
+                appContext.getString(R.string.whitelist_home_status_inconclusive),
+                HomeDashboardStatusTone.Neutral,
+                DashboardStatusCodec.TOKEN_WHITELIST_INCONCLUSIVE,
+            )
         }
         return HomeDashboardStatus(
             key = HomeDashboardStatusKey.WhitelistZoneCheck,
             text = text,
             tone = tone,
+            storageToken = token,
         )
     }
 
     private fun dnsDashboardStatus(result: DnsAnalysisResult): HomeDashboardStatus {
-        val (text, tone) = when (result.status) {
-            DnsAnalysisStatus.Ok -> appContext.getString(R.string.status_ok) to HomeDashboardStatusTone.Positive
-            DnsAnalysisStatus.CdnVariation -> appContext.getString(R.string.dns_status_variation) to HomeDashboardStatusTone.Neutral
-            DnsAnalysisStatus.Suspicious -> appContext.getString(R.string.status_suspicious) to HomeDashboardStatusTone.Warning
-            DnsAnalysisStatus.Blocked -> appContext.getString(R.string.status_blocked) to HomeDashboardStatusTone.Error
-            DnsAnalysisStatus.Inconclusive -> appContext.getString(R.string.status_inconclusive) to HomeDashboardStatusTone.Neutral
+        val (text, tone, token) = when (result.status) {
+            DnsAnalysisStatus.Ok -> Triple(
+                appContext.getString(R.string.status_ok),
+                HomeDashboardStatusTone.Positive,
+                DashboardStatusCodec.TOKEN_OK,
+            )
+            DnsAnalysisStatus.CdnVariation -> Triple(
+                appContext.getString(R.string.dns_status_variation),
+                HomeDashboardStatusTone.Neutral,
+                DashboardStatusCodec.TOKEN_DNS_VARIATION,
+            )
+            DnsAnalysisStatus.Suspicious -> Triple(
+                appContext.getString(R.string.status_suspicious),
+                HomeDashboardStatusTone.Warning,
+                DashboardStatusCodec.TOKEN_SUSPICIOUS,
+            )
+            DnsAnalysisStatus.Blocked -> Triple(
+                appContext.getString(R.string.status_blocked),
+                HomeDashboardStatusTone.Error,
+                DashboardStatusCodec.TOKEN_BLOCKED,
+            )
+            DnsAnalysisStatus.Inconclusive -> Triple(
+                appContext.getString(R.string.status_inconclusive),
+                HomeDashboardStatusTone.Neutral,
+                DashboardStatusCodec.TOKEN_INCONCLUSIVE,
+            )
         }
         return HomeDashboardStatus(
             key = HomeDashboardStatusKey.DnsAnalysis,
             text = text,
             tone = tone,
+            storageToken = token,
         )
     }
 
     private fun tlsDashboardStatus(result: TlsAnalysisResult): HomeDashboardStatus {
-        val (text, tone) = when (result.status) {
-            TlsAnalysisHeuristicStatus.NoTlsAnomalies -> appContext.getString(R.string.status_ok) to HomeDashboardStatusTone.Positive
-            TlsAnalysisHeuristicStatus.UnusualCertificateChain -> appContext.getString(R.string.home_tls_status_chain) to HomeDashboardStatusTone.Warning
-            TlsAnalysisHeuristicStatus.TlsDowngradeSuspected -> appContext.getString(R.string.home_tls_status_downgrade) to HomeDashboardStatusTone.Warning
-            TlsAnalysisHeuristicStatus.TlsInterceptionSuspected -> appContext.getString(R.string.home_tls_status_interception) to HomeDashboardStatusTone.Warning
-            TlsAnalysisHeuristicStatus.Inconclusive -> appContext.getString(R.string.status_inconclusive) to HomeDashboardStatusTone.Neutral
+        val (text, tone, token) = when (result.status) {
+            TlsAnalysisHeuristicStatus.NoTlsAnomalies -> Triple(
+                appContext.getString(R.string.status_ok),
+                HomeDashboardStatusTone.Positive,
+                DashboardStatusCodec.TOKEN_OK,
+            )
+            TlsAnalysisHeuristicStatus.UnusualCertificateChain -> Triple(
+                appContext.getString(R.string.home_tls_status_chain),
+                HomeDashboardStatusTone.Warning,
+                DashboardStatusCodec.TOKEN_TLS_CHAIN,
+            )
+            TlsAnalysisHeuristicStatus.TlsDowngradeSuspected -> Triple(
+                appContext.getString(R.string.home_tls_status_downgrade),
+                HomeDashboardStatusTone.Warning,
+                DashboardStatusCodec.TOKEN_TLS_DOWNGRADE,
+            )
+            TlsAnalysisHeuristicStatus.TlsInterceptionSuspected -> Triple(
+                appContext.getString(R.string.home_tls_status_interception),
+                HomeDashboardStatusTone.Warning,
+                DashboardStatusCodec.TOKEN_TLS_INTERCEPTION,
+            )
+            TlsAnalysisHeuristicStatus.Inconclusive -> Triple(
+                appContext.getString(R.string.status_inconclusive),
+                HomeDashboardStatusTone.Neutral,
+                DashboardStatusCodec.TOKEN_INCONCLUSIVE,
+            )
         }
         return HomeDashboardStatus(
             key = HomeDashboardStatusKey.TlsAnalysis,
             text = text,
             tone = tone,
+            storageToken = token,
         )
     }
 
     private fun sniDashboardStatus(result: SniMitmAnalysisResult): HomeDashboardStatus {
-        val (text, tone) = when (result.status) {
-            SniAnalysisStatus.Normal -> appContext.getString(R.string.status_normal) to HomeDashboardStatusTone.Positive
-            SniAnalysisStatus.SniFilteringSuspected -> appContext.getString(R.string.home_sni_status_filtering) to HomeDashboardStatusTone.Warning
-            SniAnalysisStatus.TlsInterceptionSuspected -> appContext.getString(R.string.home_sni_status_tls_intercept) to HomeDashboardStatusTone.Warning
-            SniAnalysisStatus.MitmSuspected -> appContext.getString(R.string.home_sni_status_mitm) to HomeDashboardStatusTone.Error
-            SniAnalysisStatus.Inconclusive -> appContext.getString(R.string.status_inconclusive) to HomeDashboardStatusTone.Neutral
+        val (text, tone, token) = when (result.status) {
+            SniAnalysisStatus.Normal -> Triple(
+                appContext.getString(R.string.status_normal),
+                HomeDashboardStatusTone.Positive,
+                DashboardStatusCodec.TOKEN_NORMAL,
+            )
+            SniAnalysisStatus.SniFilteringSuspected -> Triple(
+                appContext.getString(R.string.home_sni_status_filtering),
+                HomeDashboardStatusTone.Warning,
+                DashboardStatusCodec.TOKEN_SNI_FILTERING,
+            )
+            SniAnalysisStatus.TlsInterceptionSuspected -> Triple(
+                appContext.getString(R.string.home_sni_status_tls_intercept),
+                HomeDashboardStatusTone.Warning,
+                DashboardStatusCodec.TOKEN_SNI_TLS_INTERCEPT,
+            )
+            SniAnalysisStatus.MitmSuspected -> Triple(
+                appContext.getString(R.string.home_sni_status_mitm),
+                HomeDashboardStatusTone.Error,
+                DashboardStatusCodec.TOKEN_SNI_MITM,
+            )
+            SniAnalysisStatus.Inconclusive -> Triple(
+                appContext.getString(R.string.status_inconclusive),
+                HomeDashboardStatusTone.Neutral,
+                DashboardStatusCodec.TOKEN_INCONCLUSIVE,
+            )
         }
         return HomeDashboardStatus(
             key = HomeDashboardStatusKey.SniMitmAnalysis,
             text = text,
             tone = tone,
+            storageToken = token,
         )
     }
 
@@ -1074,6 +1184,7 @@ class NetworkDiagnosticsViewModel(
                     PortStatus.TIMEOUT -> HomeDashboardStatusTone.Warning
                     PortStatus.ERROR -> HomeDashboardStatusTone.Neutral
                 },
+                storageToken = DashboardStatusCodec.portSingle(result.status),
             )
         }
         val openCount = results.count { it.status == PortStatus.OPEN }
@@ -1091,6 +1202,7 @@ class NetworkDiagnosticsViewModel(
             key = HomeDashboardStatusKey.PortScan,
             text = text,
             tone = tone,
+            storageToken = DashboardStatusCodec.portSummary(openCount, closedCount, warningCount, errorCount),
         )
     }
 
@@ -1105,6 +1217,7 @@ class NetworkDiagnosticsViewModel(
             key = HomeDashboardStatusKey.PingDiagnostics,
             text = appContext.millisecondsText(avg),
             tone = tone,
+            storageToken = DashboardStatusCodec.pingMs(avg),
         )
     }
 
@@ -1113,6 +1226,7 @@ class NetworkDiagnosticsViewModel(
             key = HomeDashboardStatusKey.TracerouteDiagnostics,
             text = appContext.getString(R.string.traceroute_hops_value, result.hops.size),
             tone = HomeDashboardStatusTone.Neutral,
+            storageToken = DashboardStatusCodec.tracerouteHops(result.hops.size),
         )
     }
 
@@ -1124,7 +1238,44 @@ class NetworkDiagnosticsViewModel(
             key = key,
             text = text,
             tone = HomeDashboardStatusTone.Error,
+            storageToken = DashboardStatusCodec.TOKEN_FAILED,
         )
+    }
+
+    fun setThemeMode(mode: AppThemeMode) {
+        appSettingsStore.setThemeMode(mode)
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        appSettingsStore.setDynamicColor(enabled)
+    }
+
+    fun setLanguage(language: AppLanguage, hostContext: Context) {
+        appSettingsStore.setLanguage(language, hostContext)
+    }
+
+    fun onLocaleChanged(localeTags: String) {
+        if (lastObservedLocaleTags == null) {
+            lastObservedLocaleTags = localeTags
+            return
+        }
+        if (lastObservedLocaleTags != localeTags) {
+            lastObservedLocaleTags = localeTags
+            reloadPersistedStatuses()
+            refreshOverview()
+        }
+    }
+
+    fun reloadPersistedStatuses() {
+        viewModelScope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    homeDashboardStatusStore.loadStatuses()
+                }
+            }.onSuccess { statuses ->
+                _uiState.update { it.copy(persistedHomeStatuses = statuses) }
+            }
+        }
     }
 
     class Factory(
@@ -1148,6 +1299,7 @@ class NetworkDiagnosticsViewModel(
                 runTraceroute = appContainer.runTraceroute,
                 exportDiagnosticReport = appContainer.exportDiagnosticReport,
                 homeDashboardStatusStore = appContainer.dashboardStatusStore,
+                appSettingsStore = appContainer.appSettingsStore,
             ) as T
         }
     }

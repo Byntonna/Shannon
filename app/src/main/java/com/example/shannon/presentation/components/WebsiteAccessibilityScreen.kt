@@ -43,6 +43,7 @@ import com.example.shannon.domain.model.WebsiteAccessibilityOutcome
 import com.example.shannon.domain.model.WebsiteAccessibilityPreset
 import com.example.shannon.domain.model.WebsiteAccessibilityResult
 import com.example.shannon.domain.model.WebsiteAccessibilityStatus
+import com.example.shannon.ui.theme.shannonColors
 import com.example.shannon.domain.model.WebsiteAccessibilityTarget
 import com.example.shannon.domain.model.toOutcome
 
@@ -408,7 +409,11 @@ private fun StepLine(
                 .padding(top = 6.dp)
                 .size(10.dp)
                 .background(
-                    color = if (success) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.error,
+                    color = if (success) {
+                        MaterialTheme.shannonColors.positive
+                    } else {
+                        MaterialTheme.shannonColors.negative
+                    },
                     shape = RoundedCornerShape(50),
                 )
         )

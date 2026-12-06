@@ -1,7 +1,6 @@
 package com.example.shannon.presentation.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +38,7 @@ import com.example.shannon.presentation.model.HomeSummaryReason
 import com.example.shannon.presentation.model.HomeSummaryState
 import com.example.shannon.presentation.model.HomeSummaryTone
 import com.example.shannon.presentation.model.homeSummaryState
+import com.example.shannon.ui.theme.shannonColors
 
 @Composable
 fun HomeSummaryDetailsScreen(
@@ -48,10 +48,7 @@ fun HomeSummaryDetailsScreen(
 ) {
     val summary = uiState.homeSummaryState()
     val scrollState = rememberScrollState()
-    val (containerColor, contentColor) = summaryCardColors(
-        tone = summary.tone,
-        isDarkTheme = isSystemInDarkTheme(),
-    )
+    val (containerColor, contentColor) = summaryCardColors(tone = summary.tone)
     val icon = when (summary.tone) {
         HomeSummaryTone.Positive -> Icons.Filled.CheckCircle
         HomeSummaryTone.Warning,
@@ -197,18 +194,12 @@ private fun SummaryReasonCard(
 @Composable
 private fun summaryCardColors(
     tone: HomeSummaryTone,
-    isDarkTheme: Boolean,
-): Pair<Color, Color> = when (tone) {
-    HomeSummaryTone.Positive -> {
-        if (isDarkTheme) Color(0xFF173526) to Color(0xFF8DD8A8) else Color(0xFFE8F4EA) to Color(0xFF1E7B46)
-    }
-    HomeSummaryTone.Warning -> {
-        if (isDarkTheme) Color(0xFF3A2B17) to Color(0xFFF2C27B) else Color(0xFFFFF2E0) to Color(0xFF9A5E00)
-    }
-    HomeSummaryTone.Error -> {
-        if (isDarkTheme) Color(0xFF3F1D1E) to Color(0xFFF2B8B5) else Color(0xFFFDECEC) to Color(0xFFB3261E)
-    }
-    HomeSummaryTone.Neutral -> {
-        if (isDarkTheme) Color(0xFF23262C) to Color(0xFFE2E2E6) else Color(0xFFF1EFF8) to Color(0xFF4B4F58)
+): Pair<Color, Color> {
+    val shannonColors = MaterialTheme.shannonColors
+    return when (tone) {
+        HomeSummaryTone.Positive -> shannonColors.positiveContainer to shannonColors.onPositiveContainer
+        HomeSummaryTone.Warning -> shannonColors.warningContainer to shannonColors.onWarningContainer
+        HomeSummaryTone.Error -> shannonColors.negativeContainer to shannonColors.onNegativeContainer
+        HomeSummaryTone.Neutral -> shannonColors.neutralContainer to shannonColors.onNeutralContainer
     }
 }

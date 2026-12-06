@@ -23,4 +23,5 @@ data class HomeDashboardStatus(
     val key: HomeDashboardStatusKey,
     val text: String,
     val tone: HomeDashboardStatusTone,
+    val storageToken: String = text,
 )

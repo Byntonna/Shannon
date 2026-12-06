@@ -34,6 +34,7 @@ import com.example.shannon.titleResId
 import com.example.shannon.domain.model.ConnectivityStepResult
 import com.example.shannon.domain.model.ConnectivityTargetPreset
 import com.example.shannon.domain.model.ConnectivityTestResult
+import com.example.shannon.ui.theme.shannonColors
 
 private val ConnectivityStages = listOf("DNS", "TCP", "TLS", "HTTP")
 
@@ -154,7 +155,7 @@ private fun TargetPresetCard(
                 testResult?.let { result ->
                     HorizontalDivider()
                     EndpointLine(
-                        label = context.getString(R.string.connectivity_last_run_used),
+                        label = context.getString(R.string.connectivity_last_run_label),
                         title = result.endpointLabel,
                         url = result.endpointUrl,
                     )
@@ -162,7 +163,7 @@ private fun TargetPresetCard(
                         Text(
                             text = result.fallbackReason ?: context.getString(R.string.connectivity_fallback_used),
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.shannonColors.warning,
                         )
                     }
                 }
@@ -272,9 +273,9 @@ private fun StepRow(
 private fun StatusDot(success: Boolean?, isPending: Boolean, isSkipped: Boolean) {
     val color = when {
         isPending -> MaterialTheme.colorScheme.outline
-        isSkipped -> MaterialTheme.colorScheme.secondary
-        success == true -> MaterialTheme.colorScheme.tertiary
-        else -> MaterialTheme.colorScheme.error
+        isSkipped -> MaterialTheme.colorScheme.onSurfaceVariant
+        success == true -> MaterialTheme.shannonColors.positive
+        else -> MaterialTheme.shannonColors.negative
     }
     Box(
         modifier = Modifier

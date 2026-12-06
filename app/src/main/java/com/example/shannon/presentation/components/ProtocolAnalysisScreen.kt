@@ -149,7 +149,7 @@ private fun ProtocolTestCard(test: ProtocolTestResult) {
             TechnicalLine(label = LocalContext.current.getString(R.string.protocol_negotiated), value = it)
         }
         test.ipAddress?.let {
-            TechnicalLine(label = LocalContext.current.getString(R.string.overview_private_ip_short), value = it)
+            TechnicalLine(label = LocalContext.current.getString(R.string.common_ip), value = it)
         }
         MetricsLine(test = test)
         test.httpStatusCode?.let {

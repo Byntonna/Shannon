@@ -1,7 +1,6 @@
 package com.example.shannon.presentation.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -21,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.shannon.ui.theme.shannonColors
 
 enum class DiagnosticsChipTone {
     Positive,
@@ -157,26 +157,46 @@ fun DiagnosticSecondaryButton(
 }
 
 @Composable
-private fun DiagnosticsChipTone.style(): DiagnosticsChipStyle = when (this) {
-    DiagnosticsChipTone.Positive -> DiagnosticsChipStyle(
-        containerColor = if (isSystemInDarkTheme()) Color(0xFF173526) else Color(0xFFE5F6EA),
-        contentColor = if (isSystemInDarkTheme()) Color(0xFF8DD8A8) else Color(0xFF1D6B3B),
-    )
-    DiagnosticsChipTone.Caution -> DiagnosticsChipStyle(
-        containerColor = if (isSystemInDarkTheme()) Color(0xFF3A2B17) else Color(0xFFFFF0D9),
-        contentColor = if (isSystemInDarkTheme()) Color(0xFFF2C27B) else Color(0xFF9A5E00),
-    )
-    DiagnosticsChipTone.Negative -> DiagnosticsChipStyle(
-        containerColor = if (isSystemInDarkTheme()) Color(0xFF3F1D1E) else Color(0xFFFDE8E6),
-        contentColor = if (isSystemInDarkTheme()) Color(0xFFF2B8B5) else Color(0xFFB3261E),
-    )
-    DiagnosticsChipTone.Neutral -> DiagnosticsChipStyle(
-        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
+private fun DiagnosticsChipTone.style(): DiagnosticsChipStyle {
+    val shannonColors = MaterialTheme.shannonColors
+    return when (this) {
+        DiagnosticsChipTone.Positive -> DiagnosticsChipStyle(
+            containerColor = shannonColors.positiveContainer,
+            contentColor = shannonColors.onPositiveContainer,
+        )
+        DiagnosticsChipTone.Caution -> DiagnosticsChipStyle(
+            containerColor = shannonColors.warningContainer,
+            contentColor = shannonColors.onWarningContainer,
+        )
+        DiagnosticsChipTone.Negative -> DiagnosticsChipStyle(
+            containerColor = shannonColors.negativeContainer,
+            contentColor = shannonColors.onNegativeContainer,
+        )
+        DiagnosticsChipTone.Neutral -> DiagnosticsChipStyle(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
 }
 
 private data class DiagnosticsChipStyle(
     val containerColor: Color,
     val contentColor: Color,
 )
+
+internal fun diagnosticsGroupItemShape(index: Int, size: Int): RoundedCornerShape = when {
+    size <= 1 -> RoundedCornerShape(20.dp)
+    index == 0 -> RoundedCornerShape(
+        topStart = 20.dp,
+        topEnd = 20.dp,
+        bottomStart = 0.dp,
+        bottomEnd = 0.dp,
+    )
+    index == size - 1 -> RoundedCornerShape(
+        topStart = 0.dp,
+        topEnd = 0.dp,
+        bottomStart = 20.dp,
+        bottomEnd = 20.dp,
+    )
+    else -> RoundedCornerShape(0.dp)
+}

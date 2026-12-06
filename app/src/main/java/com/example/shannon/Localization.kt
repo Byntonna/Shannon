@@ -43,6 +43,7 @@ fun DiagnosticsDestination.titleResId(): Int = when (this) {
     DiagnosticsDestination.ReportExport -> R.string.screen_report_export
     DiagnosticsDestination.WebsiteAccessibility -> R.string.screen_website_accessibility
     DiagnosticsDestination.WhitelistZoneCheck -> R.string.screen_whitelist_zone_check
+    DiagnosticsDestination.Settings -> R.string.screen_settings
     DiagnosticsDestination.About -> R.string.screen_about_shannon
 }
 

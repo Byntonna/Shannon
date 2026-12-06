@@ -3,6 +3,7 @@ package com.example.shannon
 import android.app.Application
 import com.example.shannon.data.AndroidNetworkDiagnosticsRepository
 import com.example.shannon.data.AndroidPortScanRepository
+import com.example.shannon.data.AppSettingsStore
 import com.example.shannon.data.HomeDashboardStatusStore
 import com.example.shannon.data.ShannonDatabase
 import com.example.shannon.domain.usecase.ExportReportUseCase
@@ -53,4 +54,5 @@ class ShannonAppContainer(
     val runTraceroute = RunTracerouteUseCase(networkRepository)
     val exportDiagnosticReport = ExportReportUseCase(networkRepository)
     val dashboardStatusStore = homeDashboardStatusStore
+    val appSettingsStore = AppSettingsStore(appContext)
 }

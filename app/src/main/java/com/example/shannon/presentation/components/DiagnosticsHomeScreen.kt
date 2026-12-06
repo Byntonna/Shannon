@@ -34,7 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.tooling.preview.Preview
@@ -58,6 +58,7 @@ import com.example.shannon.presentation.model.HomeSummaryState
 import com.example.shannon.presentation.model.HomeSummaryTone
 import com.example.shannon.presentation.model.homeSummaryState
 import com.example.shannon.ui.theme.ShannonTheme
+import com.example.shannon.ui.theme.shannonColors
 import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------
@@ -95,6 +96,7 @@ fun DiagnosticsHomeScreen(
     onOpenAboutShannon: () -> Unit,
 ) {
     val context = LocalContext.current
+    val localeTags = LocalConfiguration.current.locales.toLanguageTags()
     val lanIcon = ImageVector.vectorResource(R.drawable.ic_lan)
     val wifiIcon = ImageVector.vectorResource(R.drawable.ic_wifi)
     val internetIcon = ImageVector.vectorResource(R.drawable.ic_internet)
@@ -118,7 +120,7 @@ fun DiagnosticsHomeScreen(
     val pingStatus = pingStatus(uiState)
     val tracerouteStatus = tracerouteStatus(uiState)
 
-    val overviewGroup = remember(context, onOpenOverview) {
+    val overviewGroup = remember(context, localeTags, onOpenOverview) {
         listOf(
         HomeMenuEntry(
             icon = lanIcon,
@@ -131,6 +133,7 @@ fun DiagnosticsHomeScreen(
     }
     val coreGroup = remember(
         context,
+        localeTags,
         connectivityStatus,
         websiteStatus,
         whitelistStatus,
@@ -212,6 +215,7 @@ fun DiagnosticsHomeScreen(
     }
     val diagnosticsGroup = remember(
         context,
+        localeTags,
         portScanStatus,
         pingStatus,
         tracerouteStatus,
@@ -249,7 +253,7 @@ fun DiagnosticsHomeScreen(
         ),
     )
     }
-    val utilityGroup = remember(context, onOpenReportExport, onOpenAboutShannon, exportIcon, infoIcon) {
+    val utilityGroup = remember(context, localeTags, onOpenReportExport, onOpenAboutShannon, exportIcon, infoIcon) {
         listOf(
         HomeMenuEntry(
             icon = exportIcon,
@@ -486,9 +490,9 @@ private enum class HomeEntryTone {
 
 @Composable
 private fun statusColor(tone: HomeEntryTone): Color = when (tone) {
-    HomeEntryTone.Positive -> Color(0xFF1B8F4E)
-    HomeEntryTone.Warning  -> Color(0xFFB26A00)
-    HomeEntryTone.Error    -> MaterialTheme.colorScheme.error
+    HomeEntryTone.Positive -> MaterialTheme.shannonColors.positive
+    HomeEntryTone.Warning  -> MaterialTheme.shannonColors.warning
+    HomeEntryTone.Error    -> MaterialTheme.shannonColors.negative
     HomeEntryTone.Neutral  -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
@@ -566,21 +570,13 @@ private fun NetworkSummaryCard(
     onOpenDetails: () -> Unit,
 ) {
     val context = LocalContext.current
-    val isDarkTheme = isSystemInDarkTheme()
     val summaryTone = summary.tone.toEntryTone()
+    val shannonColors = MaterialTheme.shannonColors
     val (containerColor, contentColor) = when (summaryTone) {
-        HomeEntryTone.Positive -> {
-            if (isDarkTheme) Color(0xFF173526) to Color(0xFF8DD8A8) else Color(0xFFE8F4EA) to Color(0xFF1E7B46)
-        }
-        HomeEntryTone.Warning -> {
-            if (isDarkTheme) Color(0xFF3A2B17) to Color(0xFFF2C27B) else Color(0xFFFFF2E0) to Color(0xFF9A5E00)
-        }
-        HomeEntryTone.Error -> {
-            if (isDarkTheme) Color(0xFF3F1D1E) to Color(0xFFF2B8B5) else Color(0xFFFDECEC) to Color(0xFFB3261E)
-        }
-        HomeEntryTone.Neutral -> {
-            if (isDarkTheme) Color(0xFF23262C) to Color(0xFFE2E2E6) else Color(0xFFF1EFF8) to Color(0xFF4B4F58)
-        }
+        HomeEntryTone.Positive -> shannonColors.positiveContainer to shannonColors.onPositiveContainer
+        HomeEntryTone.Warning -> shannonColors.warningContainer to shannonColors.onWarningContainer
+        HomeEntryTone.Error -> shannonColors.negativeContainer to shannonColors.onNegativeContainer
+        HomeEntryTone.Neutral -> shannonColors.neutralContainer to shannonColors.onNeutralContainer
     }
     val icon = when (summaryTone) {
         HomeEntryTone.Positive -> Icons.Filled.CheckCircle
@@ -751,12 +747,6 @@ private fun portScanStatus(uiState: DiagnosticsUiState): HomeEntryStatus {
     val closedCount  = results.count { it.status == PortStatus.CLOSED }
     val warningCount = results.count { it.status == PortStatus.FILTERED || it.status == PortStatus.TIMEOUT }
     val errorCount   = results.count { it.status == PortStatus.ERROR }
-    val parts = buildList {
-        if (openCount > 0)    add("$openCount open")
-        if (closedCount > 0)  add("$closedCount closed")
-        if (warningCount > 0) add("$warningCount timeout")
-        if (errorCount > 0)   add("$errorCount error")
-    }
     val tone = when {
         openCount == results.size   -> HomeEntryTone.Positive
         openCount > 0               -> HomeEntryTone.Warning

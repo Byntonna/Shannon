@@ -1,11 +1,9 @@
 package com.example.shannon.data
 
 import android.content.Context
-import com.example.shannon.titleResId
 import com.example.shannon.domain.model.HomeDashboardStatus
 import com.example.shannon.domain.model.HomeDashboardStatusKey
 import com.example.shannon.domain.model.HomeDashboardStatusTone
-import com.example.shannon.domain.model.PortStatus
 
 class HomeDashboardStatusStore(
     private val context: Context,
@@ -19,18 +17,12 @@ class HomeDashboardStatusStore(
             val tone = runCatching {
                 HomeDashboardStatusTone.valueOf(entity.tone)
             }.getOrDefault(HomeDashboardStatusTone.Neutral)
-            val text = when (key) {
-                HomeDashboardStatusKey.PortScan -> {
-                    PortStatus.entries.firstOrNull { it.name == entity.textValue }
-                        ?.let { context.getString(it.titleResId()) }
-                        ?: entity.textValue
-                }
-                else -> entity.textValue
-            }
+            val text = DashboardStatusCodec.decode(context, entity.textValue)
             key to HomeDashboardStatus(
                 key = key,
                 text = text,
                 tone = tone,
+                storageToken = entity.textValue,
             )
         }.toMap()
     }
@@ -39,7 +31,7 @@ class HomeDashboardStatusStore(
         dashboardStatusDao.upsert(
             DashboardStatusEntity(
                 toolKey = status.key.name,
-                textValue = status.text,
+                textValue = status.storageToken,
                 tone = status.tone.name,
                 updatedAt = System.currentTimeMillis(),
             )

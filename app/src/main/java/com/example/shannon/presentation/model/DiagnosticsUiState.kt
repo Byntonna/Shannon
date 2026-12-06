@@ -23,6 +23,7 @@ import com.example.shannon.domain.model.WebsiteAccessibilityTarget
 
 data class DiagnosticsUiState(
     val currentScreen: DiagnosticsDestination = DiagnosticsDestination.Home,
+    val backStack: List<DiagnosticsDestination> = emptyList(),
     val persistedHomeStatuses: Map<HomeDashboardStatusKey, HomeDashboardStatus> = emptyMap(),
     val overview: NetworkOverview? = null,
     val isRunningHomeSummaryCheck: Boolean = false,

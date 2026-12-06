@@ -37,6 +37,7 @@ import com.example.shannon.domain.model.WhitelistZoneCheckResult
 import com.example.shannon.domain.model.WhitelistZoneTargetGroup
 import com.example.shannon.domain.model.WhitelistZoneTargetResult
 import com.example.shannon.domain.model.WhitelistZoneVerdict
+import com.example.shannon.ui.theme.shannonColors
 
 @Composable
 fun WhitelistZoneCheckScreen(
@@ -225,9 +226,9 @@ private fun WhitelistStepLine(
                 .size(10.dp)
                 .background(
                     color = if (success) {
-                        MaterialTheme.colorScheme.tertiary
+                        MaterialTheme.shannonColors.positive
                     } else {
-                        MaterialTheme.colorScheme.error
+                        MaterialTheme.shannonColors.negative
                     },
                     shape = RoundedCornerShape(50),
                 ),
@@ -259,18 +260,6 @@ private fun WhitelistZoneVerdict.summaryResId(): Int = when (this) {
         R.string.whitelist_verdict_no_whitelist_but_reference_blocked_summary
     }
     WhitelistZoneVerdict.Inconclusive -> R.string.whitelist_verdict_inconclusive_summary
-}
-
-private fun WhitelistZoneCheckResult.reasonResIds(): List<Int> {
-    val localAccessible = results
-        .filter { it.target.group == WhitelistZoneTargetGroup.LocalControl }
-        .all { it.accessible }
-    val foreignBlocked = results
-        .count { it.target.group == WhitelistZoneTargetGroup.ForeignControl && !it.accessible }
-    val blockedUnavailable = results
-        .count { it.target.group == WhitelistZoneTargetGroup.BlockedReference && !it.accessible }
-
-    return reasonItems().map { it.first }
 }
 
 private fun WhitelistZoneCheckResult.reasonItems(): List<Pair<Int, DiagnosticsChipTone>> {

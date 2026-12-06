@@ -15,5 +15,6 @@ enum class DiagnosticsDestination {
     ReportExport,
     WebsiteAccessibility,
     WhitelistZoneCheck,
+    Settings,
     About,
 }

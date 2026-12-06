@@ -1,6 +1,5 @@
 package com.example.shannon.ui.theme
 
-import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
@@ -9,36 +8,97 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
+@Immutable
+data class ShannonExtendedColors(
+    val positive: Color,
+    val positiveContainer: Color,
+    val onPositiveContainer: Color,
+    val warning: Color,
+    val warningContainer: Color,
+    val onWarningContainer: Color,
+    val negative: Color,
+    val negativeContainer: Color,
+    val onNegativeContainer: Color,
+    val neutral: Color,
+    val neutralContainer: Color,
+    val onNeutralContainer: Color,
+)
+
+private val LightShannonColors = ShannonExtendedColors(
+    positive = StatusPositiveLight,
+    positiveContainer = StatusPositiveContainerLight,
+    onPositiveContainer = StatusOnPositiveContainerLight,
+    warning = StatusWarningLight,
+    warningContainer = StatusWarningContainerLight,
+    onWarningContainer = StatusOnWarningContainerLight,
+    negative = StatusNegativeLight,
+    negativeContainer = StatusNegativeContainerLight,
+    onNegativeContainer = StatusOnNegativeContainerLight,
+    neutral = StatusNeutralLight,
+    neutralContainer = StatusNeutralContainerLight,
+    onNeutralContainer = StatusOnNeutralContainerLight,
+)
+
+private val DarkShannonColors = ShannonExtendedColors(
+    positive = StatusPositiveDark,
+    positiveContainer = StatusPositiveContainerDark,
+    onPositiveContainer = StatusOnPositiveContainerDark,
+    warning = StatusWarningDark,
+    warningContainer = StatusWarningContainerDark,
+    onWarningContainer = StatusOnWarningContainerDark,
+    negative = StatusNegativeDark,
+    negativeContainer = StatusNegativeContainerDark,
+    onNegativeContainer = StatusOnNegativeContainerDark,
+    neutral = StatusNeutralDark,
+    neutralContainer = StatusNeutralContainerDark,
+    onNeutralContainer = StatusOnNeutralContainerDark,
+)
+
+val LocalShannonColors = staticCompositionLocalOf { LightShannonColors }
+
+val MaterialTheme.shannonColors: ShannonExtendedColors
+    @Composable
+    @ReadOnlyComposable
+    get() = LocalShannonColors.current
+
 private val DarkColorScheme = darkColorScheme(
-    primary = Purple80,
-    secondary = PurpleGrey80,
-    tertiary = Pink80
+    primary = SlateBlue80,
+    onPrimary = SlateBlueOn80,
+    primaryContainer = SlateBlueContainer80,
+    onPrimaryContainer = SlateBlueOnContainer80,
+    secondary = SlateGrey80,
+    onSecondary = SlateGreyOn80,
+    secondaryContainer = SlateGreyContainer80,
+    onSecondaryContainer = SlateGreyOnContainer80,
+    tertiary = SlateTint80,
+    onTertiary = SlateTintOn80,
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = Purple40,
-    secondary = PurpleGrey40,
-    tertiary = Pink40
-
-    /* Other default colors to override
-    background = Color(0xFFFFFBFE),
-    surface = Color(0xFFFFFBFE),
-    onPrimary = Color.White,
-    onSecondary = Color.White,
-    onTertiary = Color.White,
-    onBackground = Color(0xFF1C1B1F),
-    onSurface = Color(0xFF1C1B1F),
-    */
+    primary = SlateBlue40,
+    onPrimary = SlateBlueOn40,
+    primaryContainer = SlateBlueContainer40,
+    onPrimaryContainer = SlateBlueOnContainer40,
+    secondary = SlateGrey40,
+    onSecondary = SlateGreyOn40,
+    secondaryContainer = SlateGreyContainer40,
+    onSecondaryContainer = SlateGreyOnContainer40,
+    tertiary = SlateTint40,
+    onTertiary = SlateTintOn40,
 )
 
 @Composable
 fun ShannonTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
     dynamicColor: Boolean = true,
-    content: @Composable () -> Unit
+    content: @Composable () -> Unit,
 ) {
     val colorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
@@ -49,10 +109,13 @@ fun ShannonTheme(
         darkTheme -> DarkColorScheme
         else -> LightColorScheme
     }
+    val extendedColors = if (darkTheme) DarkShannonColors else LightShannonColors
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalShannonColors provides extendedColors) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content,
+        )
+    }
 }

@@ -178,8 +178,8 @@ private fun PacketStatusLine(packet: PingPacketStatus) {
             tone = when (packet.state) {
                 PingPacketState.Pending -> DiagnosticsChipTone.Neutral
                 PingPacketState.Reply -> when {
-                    (packet.latencyMs ?: Double.MAX_VALUE) < 5.0 -> DiagnosticsChipTone.Positive
-                    (packet.latencyMs ?: Double.MAX_VALUE) <= 50.0 -> DiagnosticsChipTone.Caution
+                    (packet.latencyMs ?: Double.MAX_VALUE) <= 60.0 -> DiagnosticsChipTone.Positive
+                    (packet.latencyMs ?: Double.MAX_VALUE) <= 150.0 -> DiagnosticsChipTone.Caution
                     else -> DiagnosticsChipTone.Negative
                 }
                 PingPacketState.Lost,

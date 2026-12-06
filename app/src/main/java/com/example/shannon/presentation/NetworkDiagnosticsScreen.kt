@@ -12,20 +12,23 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,11 +60,15 @@ import com.example.shannon.presentation.components.PortScanScreen
 import com.example.shannon.presentation.components.ProtocolAnalysisScreen
 import com.example.shannon.presentation.components.PingDiagnosticsScreen
 import com.example.shannon.presentation.components.ReportExportScreen
+import com.example.shannon.presentation.components.SettingsScreen
 import com.example.shannon.presentation.components.SniMitmAnalysisScreen
 import com.example.shannon.presentation.components.TlsAnalysisScreen
 import com.example.shannon.presentation.components.TracerouteDiagnosticsScreen
 import com.example.shannon.presentation.components.WhitelistZoneCheckScreen
 import com.example.shannon.presentation.components.WebsiteAccessibilityScreen
+import com.example.shannon.domain.model.AppLanguage
+import com.example.shannon.domain.model.AppSettings
+import com.example.shannon.domain.model.AppThemeMode
 import com.example.shannon.domain.model.ConnectivityTargetPreset
 import com.example.shannon.domain.model.PortScanIpVersion
 import com.example.shannon.domain.model.PortScanTransport
@@ -74,7 +81,7 @@ import com.example.shannon.presentation.model.DiagnosticsUiState
 @Composable
 fun NetworkDiagnosticsScreen(
     uiState: DiagnosticsUiState,
-    contentPadding: PaddingValues,
+    appSettings: AppSettings,
     onOpenScreen: (DiagnosticsDestination) -> Unit,
     onNavigateBack: () -> Unit,
     onRunHomeSummaryCheck: () -> Unit,
@@ -105,6 +112,10 @@ fun NetworkDiagnosticsScreen(
     onRunTraceroute: () -> Unit,
     onSetIncludeSensitiveReportData: (Boolean) -> Unit,
     onExportReport: (ReportFormat) -> Unit,
+    onOpenSettings: () -> Unit,
+    onSelectThemeMode: (AppThemeMode) -> Unit,
+    onSetDynamicColor: (Boolean) -> Unit,
+    onSelectLanguage: (AppLanguage) -> Unit,
     onOpenAboutShannon: () -> Unit,
 ) {
     val homeScrollState = rememberScrollState()
@@ -116,12 +127,15 @@ fun NetworkDiagnosticsScreen(
     Scaffold(
         modifier = Modifier
             .fillMaxSize(),
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        contentWindowInsets = WindowInsets.safeDrawing.only(
+            WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal
+        ),
         topBar = {
             DiagnosticsTopBar(
                 currentScreen = uiState.currentScreen,
                 homeScrollState = homeScrollState,
                 onNavigateBack = onNavigateBack,
+                onOpenSettings = onOpenSettings,
             )
         },
     ) { innerPadding ->
@@ -290,6 +304,13 @@ fun NetworkDiagnosticsScreen(
                     onRefreshNetwork = onRefreshOverview,
                     onSelectTargetPreset = onSelectTargetPreset,
                 )
+                DiagnosticsDestination.Settings -> SettingsScreen(
+                    settings = appSettings,
+                    onSelectThemeMode = onSelectThemeMode,
+                    onSetDynamicColor = onSetDynamicColor,
+                    onSelectLanguage = onSelectLanguage,
+                    onOpenAbout = onOpenAboutShannon,
+                )
                 DiagnosticsDestination.About -> AboutShannonScreen()
             }
         }
@@ -302,6 +323,7 @@ private fun DiagnosticsTopBar(
     currentScreen: DiagnosticsDestination,
     homeScrollState: androidx.compose.foundation.ScrollState,
     onNavigateBack: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     val isHome = currentScreen == DiagnosticsDestination.Home
     val titleCollapseFraction by remember(currentScreen, homeScrollState) {
@@ -357,6 +379,15 @@ private fun DiagnosticsTopBar(
                     )
                 } else {
                     Text(stringResource(screen.titleResId()))
+                }
+            }
+
+            if (isHome) {
+                IconButton(onClick = onOpenSettings) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = stringResource(R.string.screen_settings),
+                    )
                 }
             }
         }

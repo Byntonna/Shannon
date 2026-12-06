@@ -144,7 +144,7 @@ private fun TlsEndpointCard(endpoint: TlsEndpointAnalysis) {
                     exit = shrinkVertically() + fadeOut(),
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        endpoint.ipAddress?.let { TechnicalLine(LocalContext.current.getString(R.string.overview_private_ip_short), it) }
+                        endpoint.ipAddress?.let { TechnicalLine(LocalContext.current.getString(R.string.common_ip), it) }
                         endpoint.tlsVersion?.let { TechnicalLine(LocalContext.current.getString(R.string.tls_version), it) }
                         endpoint.cipherSuite?.let { TechnicalLine(LocalContext.current.getString(R.string.tls_cipher), it) }
                         endpoint.alpn?.let { TechnicalLine(LocalContext.current.getString(R.string.tls_alpn), it) }

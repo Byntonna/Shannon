@@ -4,16 +4,17 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.core.content.FileProvider
 import com.example.shannon.R
+import com.example.shannon.domain.model.AppSettings
 import com.example.shannon.domain.model.ConnectivityStepResult
 import com.example.shannon.domain.model.ConnectivityTestResult
 import com.example.shannon.domain.model.ConnectivityTargetPreset
@@ -61,13 +62,19 @@ import java.io.File
 @Composable
 fun NetworkDiagnosticsRoute(
     applicationContext: Context,
-    contentPadding: PaddingValues,
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val viewModel = viewModel<NetworkDiagnosticsViewModel>(
         factory = NetworkDiagnosticsViewModel.Factory(applicationContext),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val appSettings by viewModel.appSettings.collectAsStateWithLifecycle()
+
+    val localeTags = configuration.locales.toLanguageTags()
+    LaunchedEffect(localeTags) {
+        viewModel.onLocaleChanged(localeTags)
+    }
 
     LaunchedEffect(uiState.pendingSharedReportPath, uiState.pendingSharedReportFormat) {
         val reportPath = uiState.pendingSharedReportPath
@@ -91,7 +98,7 @@ fun NetworkDiagnosticsRoute(
 
     NetworkDiagnosticsScreen(
         uiState = uiState,
-        contentPadding = contentPadding,
+        appSettings = appSettings,
         onOpenScreen = viewModel::openScreen,
         onNavigateBack = viewModel::goBack,
         onRunHomeSummaryCheck = viewModel::launchHomeSummaryCheck,
@@ -122,6 +129,10 @@ fun NetworkDiagnosticsRoute(
         onRunTraceroute = viewModel::launchTraceroute,
         onSetIncludeSensitiveReportData = viewModel::setIncludeSensitiveReportData,
         onExportReport = viewModel::exportReport,
+        onOpenSettings = { viewModel.openScreen(DiagnosticsDestination.Settings) },
+        onSelectThemeMode = viewModel::setThemeMode,
+        onSetDynamicColor = viewModel::setDynamicColor,
+        onSelectLanguage = { language -> viewModel.setLanguage(language, context) },
         onOpenAboutShannon = { viewModel.openScreen(DiagnosticsDestination.About) },
     )
 }
@@ -131,6 +142,7 @@ fun NetworkDiagnosticsRoute(
 private fun NetworkDiagnosticsScreenPreview() {
     ShannonTheme {
         NetworkDiagnosticsScreen(
+            appSettings = AppSettings(),
             uiState = DiagnosticsUiState(
                 currentScreen = DiagnosticsDestination.Home,
                 overview = NetworkOverview(
@@ -416,7 +428,6 @@ private fun NetworkDiagnosticsScreenPreview() {
                 lastReportFormat = ReportFormat.Json,
                 exportedReportName = "shannon_report_123.json",
             ),
-            contentPadding = PaddingValues(),
             onOpenScreen = {},
             onNavigateBack = {},
             onRunHomeSummaryCheck = {},
@@ -447,6 +458,10 @@ private fun NetworkDiagnosticsScreenPreview() {
             onRunTraceroute = {},
             onSetIncludeSensitiveReportData = {},
             onExportReport = {},
+            onOpenSettings = {},
+            onSelectThemeMode = {},
+            onSetDynamicColor = {},
+            onSelectLanguage = {},
             onOpenAboutShannon = {},
         )
     }

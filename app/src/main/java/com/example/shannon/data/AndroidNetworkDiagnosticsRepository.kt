@@ -395,7 +395,7 @@ class AndroidNetworkDiagnosticsRepository(
         val wifiSnapshot = readWifiSnapshot(capabilities)
 
         NetworkOverview(
-            networkType = capabilities.toNetworkType(),
+            networkType = capabilities.toNetworkType(context),
             internetReachable = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true,
             validated = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true,
             metered = connectivityManager.isActiveNetworkMetered,
@@ -1448,8 +1448,8 @@ class AndroidNetworkDiagnosticsRepository(
                     endpointLabel = endpoint.label,
                     endpointUrl = endpoint.url,
                     status = ProtocolProbeStatus.Supported,
-                    summary = httpStatus?.let { "Received HTTP $it over HTTP/1.1." }
-                        ?: "Received a valid HTTP/1.1 response.",
+                    summary = httpStatus?.let { context.getString(R.string.protocol_http11_received_status, it) }
+                        ?: context.getString(R.string.protocol_http11_received_valid),
                     negotiatedProtocol = negotiated,
                     dnsTimeMs = probe.dnsTimeMs,
                     tcpTimeMs = probe.tcpTimeMs,
@@ -1458,7 +1458,7 @@ class AndroidNetworkDiagnosticsRepository(
                     httpStatusCode = httpStatus,
                     ipAddress = probe.resolvedIp,
                     errorMessage = httpStatus?.takeIf { it >= 400 }?.let {
-                        "Endpoint returned HTTP $it, but the HTTP/1.1 exchange completed successfully."
+                        context.getString(R.string.protocol_http11_http_error_completed, it)
                     },
                 )
             }
@@ -1487,7 +1487,7 @@ class AndroidNetworkDiagnosticsRepository(
                         endpointLabel = endpoint.label,
                         endpointUrl = endpoint.url,
                         status = ProtocolProbeStatus.Supported,
-                        summary = "ALPN negotiated HTTP/2 successfully.",
+                        summary = context.getString(R.string.protocol_http2_alpn_success),
                         negotiatedProtocol = negotiated,
                         dnsTimeMs = probe.dnsTimeMs,
                         tcpTimeMs = probe.tcpTimeMs,
@@ -1500,7 +1500,7 @@ class AndroidNetworkDiagnosticsRepository(
                         endpointLabel = endpoint.label,
                         endpointUrl = endpoint.url,
                         status = ProtocolProbeStatus.Fallback,
-                        summary = "ALPN negotiated HTTP/1.1 instead of h2.",
+                        summary = context.getString(R.string.protocol_http2_alpn_fallback),
                         negotiatedProtocol = negotiated,
                         dnsTimeMs = probe.dnsTimeMs,
                         tcpTimeMs = probe.tcpTimeMs,
@@ -1508,14 +1508,14 @@ class AndroidNetworkDiagnosticsRepository(
                         totalTimeMs = probe.dnsTimeMs + probe.tcpTimeMs + probe.tlsTimeMs,
                         ipAddress = probe.resolvedIp,
                         errorCategory = ProtocolProbeErrorCategory.AlpnFailure,
-                        errorMessage = "The endpoint completed TLS but did not negotiate HTTP/2.",
+                        errorMessage = context.getString(R.string.protocol_http2_no_h2),
                     )
                     else -> ProtocolTestResult(
                         protocol = ProtocolProbeKind.Http2,
                         endpointLabel = endpoint.label,
                         endpointUrl = endpoint.url,
                         status = ProtocolProbeStatus.Inconclusive,
-                        summary = "TLS succeeded, but the ALPN result was unavailable.",
+                        summary = context.getString(R.string.protocol_http2_alpn_unavailable),
                         dnsTimeMs = probe.dnsTimeMs,
                         tcpTimeMs = probe.tcpTimeMs,
                         tlsTimeMs = probe.tlsTimeMs,
@@ -1548,12 +1548,15 @@ class AndroidNetworkDiagnosticsRepository(
             }
             val summary = when (status) {
                 ProtocolProbeStatus.Supported ->
-                    "Cronet negotiated ${negotiated ?: "HTTP/3"} successfully."
+                    context.getString(R.string.protocol_http3_negotiated_success, negotiated ?: "HTTP/3")
                 ProtocolProbeStatus.Fallback ->
-                    "The request completed, but Cronet negotiated ${negotiated ?: "another protocol"} instead of HTTP/3."
+                    context.getString(
+                        R.string.protocol_http3_fallback,
+                        negotiated ?: context.getString(R.string.protocol_http3_another_protocol),
+                    )
                 ProtocolProbeStatus.Inconclusive ->
-                    "The request completed, but Cronet did not expose a definitive HTTP/3 negotiation result."
-                else -> "HTTP/3 probe completed."
+                    context.getString(R.string.protocol_http3_inconclusive)
+                else -> context.getString(R.string.protocol_http3_completed)
             }
 
             ProtocolTestResult(
@@ -1568,7 +1571,7 @@ class AndroidNetworkDiagnosticsRepository(
                 httpStatusCode = probe.httpStatusCode,
                 ipAddress = resolvedHost.address.hostAddress,
                 errorMessage = probe.httpStatusCode?.takeIf { it >= 400 }?.let {
-                    "Endpoint returned HTTP $it, but the HTTP/3-capable request completed successfully."
+                    context.getString(R.string.protocol_http3_http_error_completed, it)
                 },
             )
         }.getOrElse { error ->
@@ -1581,7 +1584,7 @@ class AndroidNetworkDiagnosticsRepository(
                     endpointLabel = endpoint.label,
                     endpointUrl = endpoint.url,
                     status = ProtocolProbeStatus.Inconclusive,
-                    summary = "Cronet could not be initialized on this device, so Shannon could not run a real HTTP/3 probe.",
+                    summary = context.getString(R.string.protocol_http3_cronet_unavailable),
                     errorCategory = ProtocolProbeErrorCategory.QuicFailure,
                     errorMessage = rootError.message ?: rootError.javaClass.simpleName,
                 )
@@ -1592,7 +1595,7 @@ class AndroidNetworkDiagnosticsRepository(
                         endpointLabel = endpoint.label,
                         endpointUrl = endpoint.url,
                         status = ProtocolProbeStatus.Inconclusive,
-                        summary = "HTTP/3 initialization was interrupted before Cronet could start.",
+                        summary = context.getString(R.string.protocol_http3_cronet_interrupted),
                         errorCategory = ProtocolProbeErrorCategory.QuicFailure,
                         errorMessage = rootError.message ?: rootError.javaClass.simpleName,
                     )
@@ -1602,7 +1605,7 @@ class AndroidNetworkDiagnosticsRepository(
                     endpointLabel = endpoint.label,
                     endpointUrl = endpoint.url,
                     status = ProtocolProbeStatus.Inconclusive,
-                    summary = "Cronet setup failed before Shannon could complete an HTTP/3 request.",
+                    summary = context.getString(R.string.protocol_http3_cronet_setup_failed),
                     errorCategory = ProtocolProbeErrorCategory.QuicFailure,
                     errorMessage = rootError.message ?: rootError.javaClass.simpleName,
                 )
@@ -1658,7 +1661,7 @@ class AndroidNetworkDiagnosticsRepository(
                         endpointLabel = endpoint.label,
                         endpointUrl = endpoint.url,
                         status = ProtocolProbeStatus.Supported,
-                        summary = "Received a valid 101 Switching Protocols response.",
+                        summary = context.getString(R.string.protocol_ws_upgrade_success),
                         negotiatedProtocol = "websocket",
                         dnsTimeMs = probe.dnsTimeMs,
                         tcpTimeMs = probe.tcpTimeMs,
@@ -1673,7 +1676,7 @@ class AndroidNetworkDiagnosticsRepository(
                         endpointLabel = endpoint.label,
                         endpointUrl = endpoint.url,
                         status = ProtocolProbeStatus.Failed,
-                        summary = "WebSocket upgrade did not complete successfully.",
+                        summary = context.getString(R.string.protocol_ws_upgrade_failed),
                         dnsTimeMs = probe.dnsTimeMs,
                         tcpTimeMs = probe.tcpTimeMs,
                         tlsTimeMs = probe.tlsTimeMs,
@@ -1681,7 +1684,7 @@ class AndroidNetworkDiagnosticsRepository(
                         httpStatusCode = httpStatus,
                         ipAddress = probe.resolvedIp,
                         errorCategory = ProtocolProbeErrorCategory.WebSocketUpgradeFailure,
-                        errorMessage = "Expected HTTP 101 with a valid Sec-WebSocket-Accept header.",
+                        errorMessage = context.getString(R.string.protocol_ws_expected_101),
                     )
                 }
             }
@@ -1733,7 +1736,7 @@ class AndroidNetworkDiagnosticsRepository(
                     endpointLabel = endpoint.label,
                     endpointUrl = endpoint.url,
                     status = TlsEndpointStatus.Normal,
-                    summary = "TLS handshake completed normally.",
+                    summary = context.getString(R.string.tls_handshake_normal),
                     ipAddress = probe.resolvedIp,
                     tlsVersion = tlsVersion,
                     cipherSuite = session.cipherSuite ?: "Unknown",
@@ -1767,7 +1770,7 @@ class AndroidNetworkDiagnosticsRepository(
                 } else {
                     TlsEndpointStatus.Failed
                 },
-                summary = error.message ?: "TLS handshake failed.",
+                summary = error.message ?: context.getString(R.string.tls_handshake_failed),
                 errorMessage = error.message ?: error.javaClass.simpleName,
             )
         }
@@ -2501,7 +2504,7 @@ class AndroidNetworkDiagnosticsRepository(
         val signalStrength = if (rssi == Int.MIN_VALUE || rssi <= -127) {
             "n/a"
         } else {
-            "$rssi dBm (${rssi.toSignalQualityLabel()})"
+            "$rssi dBm (${rssi.toSignalQualityLabel(context)})"
         }
 
         return WifiSnapshot(
@@ -2744,15 +2747,15 @@ private fun ConnectivityTestResult.isHttpAccessible(): Boolean {
     return steps.firstOrNull { it.stage == "HTTP" }?.success == true
 }
 
-private fun NetworkCapabilities?.toNetworkType(): String {
+private fun NetworkCapabilities?.toNetworkType(context: Context): String {
     if (this == null) return "n/a"
     return when {
-        hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
-        hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "Cellular"
-        hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
-        hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
-        hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> "Bluetooth"
-        else -> "Other"
+        hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> context.getString(R.string.network_type_wifi)
+        hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> context.getString(R.string.network_type_cellular)
+        hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> context.getString(R.string.network_type_ethernet)
+        hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> context.getString(R.string.network_type_vpn)
+        hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) -> context.getString(R.string.network_type_bluetooth)
+        else -> context.getString(R.string.network_type_other)
     }
 }
 
@@ -2779,12 +2782,12 @@ private fun Int?.toMbps(): String {
     return "${(kbps / 1000f).roundToInt()} Mbps"
 }
 
-private fun Int.toSignalQualityLabel(): String {
+private fun Int.toSignalQualityLabel(context: Context): String {
     return when {
-        this >= -55 -> "Excellent"
-        this >= -67 -> "Good"
-        this >= -75 -> "Fair"
-        else -> "Weak"
+        this >= -55 -> context.getString(R.string.signal_quality_excellent)
+        this >= -67 -> context.getString(R.string.signal_quality_good)
+        this >= -75 -> context.getString(R.string.signal_quality_fair)
+        else -> context.getString(R.string.signal_quality_weak)
     }
 }
 
