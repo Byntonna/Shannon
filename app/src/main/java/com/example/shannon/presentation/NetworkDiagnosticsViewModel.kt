@@ -48,7 +48,9 @@ import com.example.shannon.domain.usecase.RunWebsiteAccessibilityTestUseCase
 import com.example.shannon.domain.usecase.ScanPortUseCase
 import com.example.shannon.presentation.model.DiagnosticsDestination
 import com.example.shannon.presentation.model.DiagnosticsUiState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -58,6 +60,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import kotlin.math.roundToInt
 
@@ -83,13 +86,28 @@ class NetworkDiagnosticsViewModel(
     private val _uiState = MutableStateFlow(DiagnosticsUiState())
     val uiState: StateFlow<DiagnosticsUiState> = _uiState.asStateFlow()
 
+    private var overviewJob: Job? = null
+    private var connectivityJob: Job? = null
+    private var websiteJob: Job? = null
+    private var dnsJob: Job? = null
+    private var protocolJob: Job? = null
+    private var tlsJob: Job? = null
+    private var sniJob: Job? = null
+    private var portScanJob: Job? = null
+    private var pingJob: Job? = null
+    private var tracerouteJob: Job? = null
+    private var homeSummaryJob: Job? = null
+
     init {
         refreshOverview()
         viewModelScope.launch {
-            val statuses = withContext(Dispatchers.IO) {
-                homeDashboardStatusStore.loadStatuses()
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    homeDashboardStatusStore.loadStatuses()
+                }
+            }.onSuccess { statuses ->
+                _uiState.update { it.copy(persistedHomeStatuses = statuses + it.persistedHomeStatuses) }
             }
-            _uiState.update { it.copy(persistedHomeStatuses = statuses) }
         }
     }
 
@@ -146,10 +164,12 @@ class NetworkDiagnosticsViewModel(
     }
 
     fun updateDnsAnalysisDomain(domain: String) {
+        dnsJob?.cancel()
         _uiState.update {
             it.copy(
                 dnsAnalysisDomain = domain,
                 dnsAnalysisResult = null,
+                isRunningDnsAnalysis = false,
             )
         }
     }
@@ -157,77 +177,101 @@ class NetworkDiagnosticsViewModel(
     fun launchHomeSummaryCheck() {
         if (_uiState.value.isRunningHomeSummaryCheck) return
 
-        viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isRunningHomeSummaryCheck = true,
-                    isRunning = true,
-                    isRunningWebsiteAccessibility = true,
-                    isRunningDnsAnalysis = true,
-                    isRunningTlsAnalysis = true,
-                    isRunningSniMitmAnalysis = true,
-                )
-            }
+        connectivityJob?.cancel()
+        websiteJob?.cancel()
+        dnsJob?.cancel()
+        tlsJob?.cancel()
+        sniJob?.cancel()
 
-            val initialState = _uiState.value
-            val websiteTargets = summaryWebsiteTargets(initialState)
+        homeSummaryJob = viewModelScope.launch {
+            try {
+                _uiState.update {
+                    it.copy(
+                        isRunningHomeSummaryCheck = true,
+                        isRunning = true,
+                        isRunningWebsiteAccessibility = true,
+                        isRunningDnsAnalysis = true,
+                        isRunningTlsAnalysis = true,
+                        isRunningSniMitmAnalysis = true,
+                    )
+                }
 
-            val overviewDeferred = async { runCatching { readNetworkOverview() } }
-            val connectivityDeferred = async {
-                runCatching { runConnectivityTest(initialState.selectedTargetPreset) }
-            }
-            val websiteDeferred = async {
-                runCatching { runWebsiteAccessibilityTest(websiteTargets) }
-            }
-            val dnsDeferred = async {
-                runCatching { runDnsAnalysis(initialState.dnsAnalysisDomain) }
-            }
-            val tlsDeferred = async { runCatching { runTlsAnalysis() } }
-            val sniDeferred = async { runCatching { runSniMitmAnalysis() } }
+                val initialState = _uiState.value
+                val websiteTargets = summaryWebsiteTargets(initialState)
 
-            val overviewResult = overviewDeferred.await()
-            val connectivityResult = connectivityDeferred.await()
-            val websiteResult = websiteDeferred.await()
-            val dnsResult = dnsDeferred.await()
-            val tlsResult = tlsDeferred.await()
-            val sniResult = sniDeferred.await()
+                val (overviewResult, connectivityResult, websiteResult, dnsResult, tlsResult, sniResult) =
+                    coroutineScope {
+                        val overviewDeferred = async { safeRun { readNetworkOverview() } }
+                        val connectivityDeferred = async {
+                            safeRun { runConnectivityTest(initialState.selectedTargetPreset) }
+                        }
+                        val websiteDeferred = async {
+                            safeRun { runWebsiteAccessibilityTest(websiteTargets) }
+                        }
+                        val dnsDeferred = async {
+                            safeRun { runDnsAnalysis(initialState.dnsAnalysisDomain) }
+                        }
+                        val tlsDeferred = async { safeRun { runTlsAnalysis() } }
+                        val sniDeferred = async { safeRun { runSniMitmAnalysis() } }
 
-            _uiState.update { state ->
-                state.copy(
-                    overview = overviewResult.getOrNull() ?: state.overview,
-                    testResult = connectivityResult.getOrNull() ?: state.testResult,
-                    isRunning = false,
-                    websiteAccessibilityResults = websiteResult.getOrNull() ?: state.websiteAccessibilityResults,
-                    isRunningWebsiteAccessibility = false,
-                    dnsAnalysisResult = dnsResult.getOrNull() ?: state.dnsAnalysisResult,
-                    isRunningDnsAnalysis = false,
-                    tlsAnalysisResult = tlsResult.getOrNull() ?: state.tlsAnalysisResult,
-                    isRunningTlsAnalysis = false,
-                    sniMitmAnalysisResult = sniResult.getOrNull() ?: state.sniMitmAnalysisResult,
-                    isRunningSniMitmAnalysis = false,
-                    isRunningHomeSummaryCheck = false,
-                )
+                        SummaryProbeResults(
+                            overview = overviewDeferred.await(),
+                            connectivity = connectivityDeferred.await(),
+                            websites = websiteDeferred.await(),
+                            dns = dnsDeferred.await(),
+                            tls = tlsDeferred.await(),
+                            sni = sniDeferred.await(),
+                        )
+                    }
+
+                _uiState.update { state ->
+                    state.copy(
+                        overview = overviewResult ?: state.overview,
+                        testResult = connectivityResult ?: state.testResult,
+                        websiteAccessibilityResults = websiteResult ?: state.websiteAccessibilityResults,
+                        dnsAnalysisResult = dnsResult ?: state.dnsAnalysisResult,
+                        tlsAnalysisResult = tlsResult ?: state.tlsAnalysisResult,
+                        sniMitmAnalysisResult = sniResult ?: state.sniMitmAnalysisResult,
+                    )
+                }
+
+                connectivityResult?.let { persistHomeStatus(connectivityDashboardStatus(it)) }
+                if (!websiteResult.isNullOrEmpty()) {
+                    persistHomeStatus(websiteDashboardStatus(websiteResult))
+                }
+                dnsResult?.let { persistHomeStatus(dnsDashboardStatus(it)) }
+                tlsResult?.let { persistHomeStatus(tlsDashboardStatus(it)) }
+                sniResult?.let { persistHomeStatus(sniDashboardStatus(it)) }
+            } finally {
+                _uiState.update {
+                    it.copy(
+                        isRunning = false,
+                        isRunningWebsiteAccessibility = false,
+                        isRunningDnsAnalysis = false,
+                        isRunningTlsAnalysis = false,
+                        isRunningSniMitmAnalysis = false,
+                        isRunningHomeSummaryCheck = false,
+                    )
+                }
             }
-
-            connectivityResult.getOrNull()?.let { persistHomeStatus(connectivityDashboardStatus(it)) }
-            dnsResult.getOrNull()?.let { persistHomeStatus(dnsDashboardStatus(it)) }
-            tlsResult.getOrNull()?.let { persistHomeStatus(tlsDashboardStatus(it)) }
-            sniResult.getOrNull()?.let { persistHomeStatus(sniDashboardStatus(it)) }
         }
     }
 
     fun launchDnsAnalysis() {
         if (_uiState.value.isRunningDnsAnalysis) return
-        viewModelScope.launch {
+        dnsJob = viewModelScope.launch {
             _uiState.update { it.copy(isRunningDnsAnalysis = true) }
-            val result = runDnsAnalysis(_uiState.value.dnsAnalysisDomain)
-            _uiState.update {
-                it.copy(
-                    dnsAnalysisResult = result,
-                    isRunningDnsAnalysis = false,
-                )
+            try {
+                val result = runDnsAnalysis(_uiState.value.dnsAnalysisDomain)
+                _uiState.update { it.copy(dnsAnalysisResult = result) }
+                persistHomeStatus(dnsDashboardStatus(result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep UI responsive without crashing on transient resolver failures.
+            } finally {
+                _uiState.update { it.copy(isRunningDnsAnalysis = false) }
             }
-            persistHomeStatus(dnsDashboardStatus(result))
         }
     }
 
@@ -237,84 +281,101 @@ class NetworkDiagnosticsViewModel(
 
     fun launchProtocolAnalysis() {
         if (_uiState.value.isRunningProtocolAnalysis) return
-        viewModelScope.launch {
+        protocolJob = viewModelScope.launch {
             _uiState.update { it.copy(isRunningProtocolAnalysis = true) }
-            val result = runProtocolAnalysis()
-            _uiState.update {
-                it.copy(
-                    protocolAnalysisResult = result,
-                    isRunningProtocolAnalysis = false,
-                )
+            try {
+                val result = runProtocolAnalysis()
+                _uiState.update { it.copy(protocolAnalysisResult = result) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Avoid uncaught coroutine crashes on unexpected socket errors.
+            } finally {
+                _uiState.update { it.copy(isRunningProtocolAnalysis = false) }
             }
         }
     }
 
     fun launchTlsAnalysis() {
         if (_uiState.value.isRunningTlsAnalysis) return
-        viewModelScope.launch {
+        tlsJob = viewModelScope.launch {
             _uiState.update { it.copy(isRunningTlsAnalysis = true) }
-            val result = runTlsAnalysis()
-            _uiState.update {
-                it.copy(
-                    tlsAnalysisResult = result,
-                    isRunningTlsAnalysis = false,
-                )
+            try {
+                val result = runTlsAnalysis()
+                _uiState.update { it.copy(tlsAnalysisResult = result) }
+                persistHomeStatus(tlsDashboardStatus(result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Avoid uncaught coroutine crashes on unexpected TLS errors.
+            } finally {
+                _uiState.update { it.copy(isRunningTlsAnalysis = false) }
             }
-            persistHomeStatus(tlsDashboardStatus(result))
         }
     }
 
     fun launchSniMitmAnalysis() {
         if (_uiState.value.isRunningSniMitmAnalysis) return
-        viewModelScope.launch {
+        sniJob = viewModelScope.launch {
             _uiState.update { it.copy(isRunningSniMitmAnalysis = true) }
-            val result = runSniMitmAnalysis()
-            _uiState.update {
-                it.copy(
-                    sniMitmAnalysisResult = result,
-                    isRunningSniMitmAnalysis = false,
-                )
+            try {
+                val result = runSniMitmAnalysis()
+                _uiState.update { it.copy(sniMitmAnalysisResult = result) }
+                persistHomeStatus(sniDashboardStatus(result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Avoid uncaught coroutine crashes on unexpected SNI errors.
+            } finally {
+                _uiState.update { it.copy(isRunningSniMitmAnalysis = false) }
             }
-            persistHomeStatus(sniDashboardStatus(result))
         }
     }
 
     fun updatePortScanHost(host: String) {
+        portScanJob?.cancel()
         _uiState.update {
             it.copy(
                 portScanHost = host,
                 portScanResults = emptyList(),
                 portScanError = null,
+                isRunningPortScan = false,
             )
         }
     }
 
     fun updatePortScanInput(value: String) {
+        portScanJob?.cancel()
         _uiState.update {
             it.copy(
                 portScanInput = value,
                 portScanResults = emptyList(),
                 portScanError = null,
+                isRunningPortScan = false,
             )
         }
     }
 
     fun updatePortScanTransport(transport: PortScanTransport) {
+        portScanJob?.cancel()
         _uiState.update {
             it.copy(
                 portScanTransport = transport,
                 portScanResults = emptyList(),
                 portScanError = null,
+                isRunningPortScan = false,
             )
         }
     }
 
     fun updatePortScanIpVersion(ipVersion: PortScanIpVersion) {
+        portScanJob?.cancel()
         _uiState.update {
             it.copy(
                 portScanIpVersion = ipVersion,
                 portScanResults = emptyList(),
                 portScanError = null,
+                isRunningPortScan = false,
             )
         }
     }
@@ -333,29 +394,22 @@ class NetworkDiagnosticsViewModel(
             _uiState.update { it.copy(portScanError = appContext.getString(R.string.error_port_must_be_number)) }
             return
         }
-        viewModelScope.launch {
+        portScanJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isRunningPortScan = true,
                     portScanError = null,
                 )
             }
-            runCatching {
-                scanPort(host, port, transport, ipVersion)
-            }.onSuccess { result ->
-                _uiState.update {
-                    it.copy(
-                        isRunningPortScan = false,
-                        portScanResults = listOf(result),
-                    )
-                }
+            try {
+                val result = scanPort(host, port, transport, ipVersion)
+                _uiState.update { it.copy(portScanResults = listOf(result)) }
                 persistHomeStatus(portScanDashboardStatus(listOf(result)))
-            }.onFailure { error ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(
-                        isRunningPortScan = false,
-                        portScanError = error.message ?: appContext.getString(R.string.error_port_scan_failed),
-                    )
+                    it.copy(portScanError = error.message ?: appContext.getString(R.string.error_port_scan_failed))
                 }
                 persistHomeStatus(
                     errorDashboardStatus(
@@ -363,6 +417,8 @@ class NetworkDiagnosticsViewModel(
                         text = appContext.getString(R.string.protocol_status_failed),
                     )
                 )
+            } finally {
+                _uiState.update { it.copy(isRunningPortScan = false) }
             }
         }
     }
@@ -376,35 +432,28 @@ class NetworkDiagnosticsViewModel(
             _uiState.update { it.copy(portScanError = appContext.getString(R.string.error_host_required)) }
             return
         }
-        viewModelScope.launch {
+        portScanJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isRunningPortScan = true,
                     portScanError = null,
                 )
             }
-            runCatching {
-                withContext(Dispatchers.IO) {
+            try {
+                val results = withContext(Dispatchers.IO) {
                     coroutineScope {
                         QuickScanPorts.map { port ->
                             async { scanPort(host, port, transport, ipVersion) }
                         }.awaitAll().sortedBy { it.port }
                     }
                 }
-            }.onSuccess { results ->
-                _uiState.update {
-                    it.copy(
-                        isRunningPortScan = false,
-                        portScanResults = results,
-                    )
-                }
+                _uiState.update { it.copy(portScanResults = results) }
                 persistHomeStatus(portScanDashboardStatus(results))
-            }.onFailure { error ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(
-                        isRunningPortScan = false,
-                        portScanError = error.message ?: appContext.getString(R.string.error_quick_scan_failed),
-                    )
+                    it.copy(portScanError = error.message ?: appContext.getString(R.string.error_quick_scan_failed))
                 }
                 persistHomeStatus(
                     errorDashboardStatus(
@@ -412,22 +461,27 @@ class NetworkDiagnosticsViewModel(
                         text = appContext.getString(R.string.protocol_status_failed),
                     )
                 )
+            } finally {
+                _uiState.update { it.copy(isRunningPortScan = false) }
             }
         }
     }
 
     fun updatePingHost(host: String) {
+        pingJob?.cancel()
         _uiState.update {
             it.copy(
                 pingHost = host,
                 pingPacketStatuses = emptyList(),
                 pingResult = null,
                 pingError = null,
+                isRunningPing = false,
             )
         }
     }
 
     fun updatePingPacketCountInput(value: String) {
+        pingJob?.cancel()
         val sanitized = value.filter(Char::isDigit).take(3)
         _uiState.update {
             it.copy(
@@ -435,6 +489,7 @@ class NetworkDiagnosticsViewModel(
                 pingPacketStatuses = emptyList(),
                 pingResult = null,
                 pingError = null,
+                isRunningPing = false,
             )
         }
     }
@@ -455,7 +510,7 @@ class NetworkDiagnosticsViewModel(
             }
             return
         }
-        viewModelScope.launch {
+        pingJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isRunningPing = true,
@@ -470,120 +525,120 @@ class NetworkDiagnosticsViewModel(
                 )
             }
 
-            val latencies = mutableListOf<Double>()
-            var terminalError: String? = null
+            try {
+                val latencies = mutableListOf<Double>()
+                var terminalError: String? = null
 
-            repeat(packetCount) { index ->
-                val sequenceNumber = index + 1
-                runCatching {
-                    runPing(host, 1)
-                }.onSuccess { packetResult ->
-                    val latency = packetResult.avgLatencyMs
-                    latencies += latency
-                    _uiState.update { state ->
-                        state.copy(
-                            pingPacketStatuses = state.pingPacketStatuses.map { packet ->
-                                if (packet.sequenceNumber == sequenceNumber) {
-                                    packet.copy(
-                                        state = PingPacketState.Reply,
-                                        latencyMs = latency,
-                                        detail = appContext.millisecondsText(latency),
-                                    )
-                                } else {
-                                    packet
+                repeat(packetCount) { index ->
+                    val sequenceNumber = index + 1
+                    try {
+                        val packetResult = runPing(host, 1)
+                        val latency = packetResult.avgLatencyMs
+                        latencies += latency
+                        _uiState.update { state ->
+                            state.copy(
+                                pingPacketStatuses = state.pingPacketStatuses.map { packet ->
+                                    if (packet.sequenceNumber == sequenceNumber) {
+                                        packet.copy(
+                                            state = PingPacketState.Reply,
+                                            latencyMs = latency,
+                                            detail = appContext.millisecondsText(latency),
+                                        )
+                                    } else {
+                                        packet
+                                    }
                                 }
-                            }
-                        )
-                    }
-                }.onFailure { error ->
-                    val message = error.message ?: appContext.getString(R.string.error_packet_failed)
-                    val packetState = if (
-                        message.contains("No successful ping replies", ignoreCase = true)
-                    ) {
-                        PingPacketState.Lost
-                    } else {
-                        PingPacketState.Error
-                    }
-                    terminalError = terminalError ?: message
-                    _uiState.update { state ->
-                        state.copy(
-                            pingPacketStatuses = state.pingPacketStatuses.map { packet ->
-                                if (packet.sequenceNumber == sequenceNumber) {
-                                    packet.copy(
-                                        state = packetState,
-                                        detail = message,
-                                    )
-                                } else {
-                                    packet
+                            )
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (error: Exception) {
+                        val message = error.message ?: appContext.getString(R.string.error_packet_failed)
+                        val packetState = if (
+                            message.contains("No successful ping replies", ignoreCase = true)
+                        ) {
+                            PingPacketState.Lost
+                        } else {
+                            PingPacketState.Error
+                        }
+                        terminalError = terminalError ?: message
+                        _uiState.update { state ->
+                            state.copy(
+                                pingPacketStatuses = state.pingPacketStatuses.map { packet ->
+                                    if (packet.sequenceNumber == sequenceNumber) {
+                                        packet.copy(
+                                            state = packetState,
+                                            detail = message,
+                                        )
+                                    } else {
+                                        packet
+                                    }
                                 }
-                            }
-                        )
+                            )
+                        }
                     }
                 }
-            }
 
-            if (latencies.isNotEmpty()) {
-                val result = PingResult.fromLatencies(
-                    host = normalizedHost,
-                    packetsSent = packetCount,
-                    latencies = latencies,
-                )
-                _uiState.update {
-                    it.copy(
-                        pingResult = result,
-                        isRunningPing = false,
+                if (latencies.isNotEmpty()) {
+                    val result = PingResult.fromLatencies(
+                        host = normalizedHost,
+                        packetsSent = packetCount,
+                        latencies = latencies,
+                    )
+                    _uiState.update { it.copy(pingResult = result) }
+                    persistHomeStatus(pingDashboardStatus(result))
+                } else {
+                    _uiState.update {
+                        it.copy(pingError = terminalError ?: appContext.getString(R.string.error_ping_failed))
+                    }
+                    persistHomeStatus(
+                        errorDashboardStatus(
+                            key = HomeDashboardStatusKey.PingDiagnostics,
+                            text = appContext.getString(R.string.protocol_status_failed),
+                        )
                     )
                 }
-                persistHomeStatus(pingDashboardStatus(result))
-            } else {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
                 _uiState.update {
-                    it.copy(
-                        isRunningPing = false,
-                        pingError = terminalError ?: appContext.getString(R.string.error_ping_failed),
-                    )
+                    it.copy(pingError = error.message ?: appContext.getString(R.string.error_ping_failed))
                 }
-                persistHomeStatus(
-                    errorDashboardStatus(
-                        key = HomeDashboardStatusKey.PingDiagnostics,
-                        text = appContext.getString(R.string.protocol_status_failed),
-                    )
-                )
+            } finally {
+                _uiState.update { it.copy(isRunningPing = false) }
             }
         }
     }
 
     fun updateTracerouteHost(host: String) {
+        tracerouteJob?.cancel()
         _uiState.update {
             it.copy(
                 tracerouteHost = host,
                 tracerouteError = null,
+                isRunningTraceroute = false,
             )
         }
     }
 
     fun launchTraceroute() {
         if (_uiState.value.isRunningTraceroute) return
-        viewModelScope.launch {
+        tracerouteJob = viewModelScope.launch {
             _uiState.update {
                 it.copy(
                     isRunningTraceroute = true,
                     tracerouteError = null,
                 )
             }
-            runCatching {
-                runTraceroute(_uiState.value.tracerouteHost)
-            }.onSuccess { result ->
-                _uiState.update {
-                    it.copy(
-                        tracerouteResult = result,
-                        isRunningTraceroute = false,
-                    )
-                }
+            try {
+                val result = runTraceroute(_uiState.value.tracerouteHost)
+                _uiState.update { it.copy(tracerouteResult = result) }
                 persistHomeStatus(tracerouteDashboardStatus(result))
-            }.onFailure { error ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
                 _uiState.update {
                     it.copy(
-                        isRunningTraceroute = false,
                         tracerouteError = error.message ?: appContext.getString(R.string.error_traceroute_failed),
                     )
                 }
@@ -593,6 +648,8 @@ class NetworkDiagnosticsViewModel(
                         text = appContext.getString(R.string.protocol_status_failed),
                     )
                 )
+            } finally {
+                _uiState.update { it.copy(isRunningTraceroute = false) }
             }
         }
     }
@@ -613,25 +670,26 @@ class NetworkDiagnosticsViewModel(
                 )
             }
             val report = snapshotReport(_uiState.value)
-            runCatching {
-                exportDiagnosticReport(report, format)
-            }.onSuccess { path ->
+            try {
+                val path = exportDiagnosticReport(report, format)
                 _uiState.update {
                     it.copy(
-                        isExportingReport = false,
                         lastReportFormat = format,
                         exportedReportName = File(path).name,
                         pendingSharedReportPath = path,
                         pendingSharedReportFormat = format,
                     )
                 }
-            }.onFailure { error ->
+            } catch (e: CancellationException) {
+                throw e
+            } catch (error: Exception) {
                 _uiState.update {
                     it.copy(
-                        isExportingReport = false,
                         reportError = error.message ?: appContext.getString(R.string.error_report_export_failed),
                     )
                 }
+            } finally {
+                _uiState.update { it.copy(isExportingReport = false) }
             }
         }
     }
@@ -647,32 +705,49 @@ class NetworkDiagnosticsViewModel(
     }
 
     fun refreshOverview() {
-        viewModelScope.launch {
-            val overview = readNetworkOverview()
-            _uiState.update { it.copy(overview = overview) }
+        overviewJob?.cancel()
+        overviewJob = viewModelScope.launch {
+            try {
+                val overview = readNetworkOverview()
+                _uiState.update { it.copy(overview = overview) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Keep previous overview state on transient errors.
+            }
         }
     }
 
     fun launchConnectivityTest() {
         if (_uiState.value.isRunning) return
-        viewModelScope.launch {
+        connectivityJob = viewModelScope.launch {
             _uiState.update { it.copy(isRunning = true) }
-            val overview = readNetworkOverview()
-            _uiState.update { it.copy(overview = overview) }
-            val result = runConnectivityTest(_uiState.value.selectedTargetPreset)
-            _uiState.update { it.copy(testResult = result, isRunning = false) }
-            persistHomeStatus(connectivityDashboardStatus(result))
+            try {
+                val overview = readNetworkOverview()
+                _uiState.update { it.copy(overview = overview) }
+                val result = runConnectivityTest(_uiState.value.selectedTargetPreset)
+                _uiState.update { it.copy(testResult = result) }
+                persistHomeStatus(connectivityDashboardStatus(result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Avoid crashing UI on unexpected connectivity probe failures.
+            } finally {
+                _uiState.update { it.copy(isRunning = false) }
+            }
         }
     }
 
     fun selectTargetPreset(targetPreset: ConnectivityTargetPreset) {
+        connectivityJob?.cancel()
         _uiState.update {
             if (it.selectedTargetPreset == targetPreset) {
-                it
+                it.copy(isRunning = false)
             } else {
                 it.copy(
                     selectedTargetPreset = targetPreset,
                     testResult = null,
+                    isRunning = false,
                 )
             }
         }
@@ -680,7 +755,7 @@ class NetworkDiagnosticsViewModel(
 
     fun launchWebsiteAccessibilityTest() {
         if (_uiState.value.isRunningWebsiteAccessibility) return
-        viewModelScope.launch {
+        websiteJob = viewModelScope.launch {
             val state = _uiState.value
             val targets = if (state.selectedWebsitePreset == WebsiteAccessibilityPreset.Custom) {
                 state.customWebsiteTargets
@@ -697,27 +772,32 @@ class NetworkDiagnosticsViewModel(
                 return@launch
             }
             _uiState.update { it.copy(isRunningWebsiteAccessibility = true) }
-            val results = runWebsiteAccessibilityTest(targets)
-            _uiState.update {
-                it.copy(
-                    websiteAccessibilityResults = results,
-                    isRunningWebsiteAccessibility = false,
-                )
-            }
-            if (results.isNotEmpty()) {
-                persistHomeStatus(websiteDashboardStatus(results))
+            try {
+                val results = runWebsiteAccessibilityTest(targets)
+                _uiState.update { it.copy(websiteAccessibilityResults = results) }
+                if (results.isNotEmpty()) {
+                    persistHomeStatus(websiteDashboardStatus(results))
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Avoid crashing UI on unexpected website probe errors.
+            } finally {
+                _uiState.update { it.copy(isRunningWebsiteAccessibility = false) }
             }
         }
     }
 
     fun selectWebsitePreset(preset: WebsiteAccessibilityPreset) {
+        websiteJob?.cancel()
         _uiState.update {
             if (it.selectedWebsitePreset == preset) {
-                it
+                it.copy(isRunningWebsiteAccessibility = false)
             } else {
                 it.copy(
                     selectedWebsitePreset = preset,
                     websiteAccessibilityResults = emptyList(),
+                    isRunningWebsiteAccessibility = false,
                 )
             }
         }
@@ -729,11 +809,13 @@ class NetworkDiagnosticsViewModel(
 
     fun addCustomWebsiteTarget() {
         val normalized = normalizeWebsiteTarget(_uiState.value.customWebsiteInput) ?: return
+        websiteJob?.cancel()
         _uiState.update {
             if (it.customWebsiteTargets.any { target -> target.url == normalized.url }) {
                 it.copy(
                     customWebsiteInput = "",
                     selectedWebsitePreset = WebsiteAccessibilityPreset.Custom,
+                    isRunningWebsiteAccessibility = false,
                 )
             } else {
                 it.copy(
@@ -741,46 +823,73 @@ class NetworkDiagnosticsViewModel(
                     selectedWebsitePreset = WebsiteAccessibilityPreset.Custom,
                     customWebsiteTargets = it.customWebsiteTargets + normalized,
                     websiteAccessibilityResults = emptyList(),
+                    isRunningWebsiteAccessibility = false,
                 )
             }
         }
     }
 
     fun removeCustomWebsiteTarget(url: String) {
+        websiteJob?.cancel()
         _uiState.update {
             it.copy(
                 customWebsiteTargets = it.customWebsiteTargets.filterNot { target -> target.url == url },
                 websiteAccessibilityResults = emptyList(),
+                isRunningWebsiteAccessibility = false,
             )
         }
     }
 
     private fun normalizeWebsiteTarget(input: String): WebsiteAccessibilityTarget? {
         val trimmed = input.trim()
-        if (trimmed.isBlank()) return null
-        val normalizedUrl = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+        if (trimmed.isBlank() || trimmed.any { it.isWhitespace() || it.isISOControl() }) {
+            return null
+        }
+        val normalizedUrl = if (
+            trimmed.startsWith("http://", ignoreCase = true) ||
+            trimmed.startsWith("https://", ignoreCase = true)
+        ) {
             trimmed
         } else {
             "https://$trimmed"
         }
-        return runCatching {
-            val parsed = java.net.URL(normalizedUrl)
-            val host = parsed.host.takeIf { it.isNotBlank() } ?: return null
-            val finalUrl = parsed.toString()
-            WebsiteAccessibilityTarget(
-                name = host,
-                url = finalUrl,
-            )
-        }.getOrNull()
+        val parsed = normalizedUrl.toHttpUrlOrNull() ?: return null
+        val host = parsed.host.takeIf { it.isNotBlank() } ?: return null
+        return WebsiteAccessibilityTarget(
+            name = host,
+            url = parsed.toString(),
+        )
     }
 
     private fun summaryWebsiteTargets(state: DiagnosticsUiState): List<WebsiteAccessibilityTarget> {
-        return if (state.customWebsiteTargets.isNotEmpty()) {
-            state.customWebsiteTargets
-        } else {
-            state.selectedWebsitePreset.targets
-        }.distinctBy { it.url }
+        val rawTargets = when {
+            state.selectedWebsitePreset == WebsiteAccessibilityPreset.Custom &&
+                state.customWebsiteTargets.isNotEmpty() -> state.customWebsiteTargets
+            state.selectedWebsitePreset == WebsiteAccessibilityPreset.Custom ->
+                WebsiteAccessibilityPreset.Baseline.targets
+            else -> state.selectedWebsitePreset.targets
+        }
+        return rawTargets.distinctBy { it.url }
     }
+
+    private suspend inline fun <T> safeRun(crossinline block: suspend () -> T): T? {
+        return try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private data class SummaryProbeResults(
+        val overview: com.example.shannon.domain.model.NetworkOverview?,
+        val connectivity: com.example.shannon.domain.model.ConnectivityTestResult?,
+        val websites: List<WebsiteAccessibilityResult>?,
+        val dns: DnsAnalysisResult?,
+        val tls: TlsAnalysisResult?,
+        val sni: SniMitmAnalysisResult?,
+    )
 
     private fun snapshotReport(state: DiagnosticsUiState): NetworkDiagnosticReport {
         return NetworkDiagnosticReport(
@@ -853,6 +962,7 @@ class NetworkDiagnosticsViewModel(
             DnsAnalysisStatus.CdnVariation -> appContext.getString(R.string.dns_status_variation) to HomeDashboardStatusTone.Neutral
             DnsAnalysisStatus.Suspicious -> appContext.getString(R.string.status_suspicious) to HomeDashboardStatusTone.Warning
             DnsAnalysisStatus.Blocked -> appContext.getString(R.string.status_blocked) to HomeDashboardStatusTone.Error
+            DnsAnalysisStatus.Inconclusive -> appContext.getString(R.string.status_inconclusive) to HomeDashboardStatusTone.Neutral
         }
         return HomeDashboardStatus(
             key = HomeDashboardStatusKey.DnsAnalysis,

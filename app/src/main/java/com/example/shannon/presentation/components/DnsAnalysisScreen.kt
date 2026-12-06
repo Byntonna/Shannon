@@ -79,7 +79,8 @@ private fun FindingsCard(result: DnsAnalysisResult) {
                 DnsAnalysisStatus.Ok -> DiagnosticsChipTone.Positive
                 DnsAnalysisStatus.Blocked -> DiagnosticsChipTone.Negative
                 DnsAnalysisStatus.Suspicious -> DiagnosticsChipTone.Caution
-                DnsAnalysisStatus.CdnVariation -> DiagnosticsChipTone.Neutral
+                DnsAnalysisStatus.CdnVariation,
+                DnsAnalysisStatus.Inconclusive -> DiagnosticsChipTone.Neutral
             },
         )
         Text(result.summary, style = MaterialTheme.typography.bodyMedium)

@@ -67,7 +67,7 @@ private fun OverviewCard(overview: NetworkOverview) {
         OverviewRow(context.getString(R.string.overview_signal_strength), overview.signalStrength, onCopy = ::copyValue)
         OverviewRow(context.getString(R.string.overview_internet), overview.internetReachable.toStatus(context), onCopy = ::copyValue)
         OverviewRow(context.getString(R.string.overview_validated), overview.validated.toStatus(context), onCopy = ::copyValue)
-        OverviewRow(context.getString(R.string.overview_metered), overview.metered.toStatus(context, invertMeaning = true), onCopy = ::copyValue)
+        OverviewRow(context.getString(R.string.overview_metered), overview.metered.toStatus(context), onCopy = ::copyValue)
         OverviewRow(context.getString(R.string.overview_downstream), overview.downstreamMbps, onCopy = ::copyValue)
         OverviewRow(context.getString(R.string.overview_upstream), overview.upstreamMbps, onCopy = ::copyValue)
         OverviewRow(context.getString(R.string.overview_private_ip), overview.privateIpAddress, onCopy = ::copyValue)
@@ -103,12 +103,8 @@ private fun OverviewRow(
     }
 }
 
-private fun Boolean.toStatus(context: Context, invertMeaning: Boolean = false): String {
-    return if (invertMeaning) {
-        if (this) context.getString(R.string.answer_no) else context.getString(R.string.answer_yes)
-    } else {
-        if (this) context.getString(R.string.answer_yes) else context.getString(R.string.answer_no)
-    }
+private fun Boolean.toStatus(context: Context): String {
+    return if (this) context.getString(R.string.answer_yes) else context.getString(R.string.answer_no)
 }
 
 private fun String.isCopyableOverviewValue(): Boolean {

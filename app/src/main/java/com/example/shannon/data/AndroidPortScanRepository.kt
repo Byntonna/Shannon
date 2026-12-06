@@ -33,14 +33,13 @@ class AndroidPortScanRepository(
         transport: PortScanTransport,
         ipVersion: PortScanIpVersion,
     ): PortScanResult = withContext(Dispatchers.IO) {
-        val normalizedHost = host.trim()
-        if (normalizedHost.isBlank()) {
+        val normalizedHost = runCatching { validateHostOrIp(host) }.getOrElse { error ->
             return@withContext errorResult(
-                host = host,
+                host = host.trim(),
                 port = port,
                 transport = transport,
                 ipVersion = ipVersion,
-                message = context.getString(R.string.error_host_required),
+                message = error.message ?: context.getString(R.string.error_host_required),
             )
         }
         if (port !in 1..65535) {
@@ -100,7 +99,7 @@ class AndroidPortScanRepository(
                 latencyMs = latencyMs,
                 error = null,
             )
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
             PortScanResult(
                 host = host,
                 port = port,
@@ -132,9 +131,9 @@ class AndroidPortScanRepository(
             socket.soTimeout = UDP_TIMEOUT_MS
             socket.connect(address, port)
 
-            val payload = byteArrayOf(0x00)
+            val payload = udpProbePayload(port)
             val sendPacket = DatagramPacket(payload, payload.size, address, port)
-            val responseBuffer = ByteArray(32)
+            val responseBuffer = ByteArray(512)
             val responsePacket = DatagramPacket(responseBuffer, responseBuffer.size)
 
             val latencyMs = measureNanoTime {
@@ -152,7 +151,7 @@ class AndroidPortScanRepository(
                 latencyMs = latencyMs,
                 error = null,
             )
-        } catch (error: Throwable) {
+        } catch (error: Exception) {
             PortScanResult(
                 host = host,
                 port = port,
@@ -186,6 +185,14 @@ class AndroidPortScanRepository(
                 PortScanIpVersion.IPv4 -> address is Inet4Address
                 PortScanIpVersion.IPv6 -> address is Inet6Address
             }
+        }
+    }
+
+    private fun udpProbePayload(port: Int): ByteArray {
+        return when (port) {
+            53 -> DnsWireCodec.buildQuery("example.com", 1).bytes
+            123 -> ByteArray(48).apply { this[0] = 0x1B }
+            else -> byteArrayOf(0x00)
         }
     }
 

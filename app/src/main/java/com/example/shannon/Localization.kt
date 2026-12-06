@@ -109,6 +109,7 @@ fun DnsAnalysisStatus.titleResId(): Int = when (this) {
     DnsAnalysisStatus.CdnVariation -> R.string.dns_status_variation
     DnsAnalysisStatus.Suspicious -> R.string.status_suspicious
     DnsAnalysisStatus.Blocked -> R.string.status_blocked
+    DnsAnalysisStatus.Inconclusive -> R.string.status_inconclusive
 }
 
 @StringRes

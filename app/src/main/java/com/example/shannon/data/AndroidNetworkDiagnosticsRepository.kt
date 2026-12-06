@@ -4,7 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.NetworkCapabilities
-import android.net.wifi.WifiManager
+import android.net.wifi.WifiInfo
 import android.os.Build
 import android.telephony.TelephonyManager
 import android.util.Base64
@@ -56,6 +56,7 @@ import com.example.shannon.domain.repository.NetworkDiagnosticsRepository
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Call
@@ -63,6 +64,7 @@ import okhttp3.Connection
 import okhttp3.ConnectionPool
 import okhttp3.EventListener
 import okhttp3.Handshake
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
@@ -136,12 +138,17 @@ private data class OkHttpProbeMetrics(
     var dnsStarted: Boolean = false,
     var dnsFinished: Boolean = false,
     var connectStarted: Boolean = false,
+    var tcpConnected: Boolean = false,
     var connectFinished: Boolean = false,
     var secureConnectStarted: Boolean = false,
     var secureConnectFinished: Boolean = false,
+    var isHttpsTarget: Boolean = true,
 ) {
     fun resolvedIpOrNull(): String? = tcpResolvedIp ?: dnsResolvedIp
 }
+
+private class SystemPingUnavailableException(cause: Throwable?) :
+    IOException("System ping binary unavailable", cause)
 
 private data class OpenTlsProbe(
     val socket: SSLSocket,
@@ -205,8 +212,10 @@ private class OkHttpConnectivityEventListener(
         call: Call,
         domainName: String,
     ) {
-        metrics.dnsStarted = true
-        dnsStartedAtNs = System.nanoTime()
+        if (!metrics.dnsFinished) {
+            metrics.dnsStarted = true
+            dnsStartedAtNs = System.nanoTime()
+        }
     }
 
     override fun dnsEnd(
@@ -214,9 +223,11 @@ private class OkHttpConnectivityEventListener(
         domainName: String,
         inetAddressList: List<InetAddress>,
     ) {
-        metrics.dnsFinished = true
-        metrics.dnsTimeMs = elapsedMillis(dnsStartedAtNs)
-        metrics.dnsResolvedIp = inetAddressList.firstOrNull()?.hostAddress
+        if (!metrics.dnsFinished) {
+            metrics.dnsFinished = true
+            metrics.dnsTimeMs = elapsedMillis(dnsStartedAtNs)
+            metrics.dnsResolvedIp = inetAddressList.firstOrNull()?.hostAddress
+        }
     }
 
     override fun connectStart(
@@ -225,8 +236,11 @@ private class OkHttpConnectivityEventListener(
         proxy: java.net.Proxy,
     ) {
         metrics.connectStarted = true
+        metrics.tcpConnected = false
         connectStartedAtNs = System.nanoTime()
-        metrics.tcpResolvedIp = inetSocketAddress.address?.hostAddress ?: inetSocketAddress.hostString
+        if (metrics.tcpResolvedIp == null) {
+            metrics.tcpResolvedIp = inetSocketAddress.address?.hostAddress ?: inetSocketAddress.hostString
+        }
     }
 
     override fun connectEnd(
@@ -236,12 +250,19 @@ private class OkHttpConnectivityEventListener(
         protocol: Protocol?,
     ) {
         metrics.connectFinished = true
-        metrics.tcpTimeMs = elapsedMillis(connectStartedAtNs)
+        if (!metrics.tcpConnected) {
+            metrics.tcpConnected = true
+            metrics.tcpTimeMs = elapsedMillis(connectStartedAtNs)
+        }
         metrics.tcpResolvedIp = inetSocketAddress.address?.hostAddress ?: inetSocketAddress.hostString
         metrics.httpProtocol = protocol?.toString() ?: metrics.httpProtocol
     }
 
     override fun secureConnectStart(call: Call) {
+        if (!metrics.tcpConnected && connectStartedAtNs != null) {
+            metrics.tcpConnected = true
+            metrics.tcpTimeMs = elapsedMillis(connectStartedAtNs)
+        }
         metrics.secureConnectStarted = true
         secureConnectStartedAtNs = System.nanoTime()
     }
@@ -274,7 +295,7 @@ private class OkHttpConnectivityEventListener(
         ioe: IOException,
     ) {
         metrics.failure = ioe
-        if (metrics.connectStarted && !metrics.connectFinished) {
+        if (metrics.connectStarted && !metrics.tcpConnected) {
             metrics.tcpTimeMs = elapsedMillis(connectStartedAtNs)
         }
         if (metrics.secureConnectStarted && !metrics.secureConnectFinished) {
@@ -296,7 +317,14 @@ class AndroidNetworkDiagnosticsRepository(
     private val sniMitmAnalysisEngine = SniMitmAnalysisEngine { resId, args ->
         context.getString(resId, *args.toTypedArray())
     }
-    private val http3Probe by lazy { CronetHttp3Probe(context) }
+    private val http3Probe by lazy {
+        CronetHttp3Probe(
+            context = context,
+            quicHintHosts = http3ProtocolEndpoints
+                .mapNotNull { runCatching { URL(it.url).host }.getOrNull() }
+                .distinct(),
+        )
+    }
     private val okHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -340,7 +368,23 @@ class AndroidNetworkDiagnosticsRepository(
 
     override suspend fun readNetworkOverview(): NetworkOverview = withContext(Dispatchers.IO) {
         val connectivityManager =
-            context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return@withContext NetworkOverview(
+                    networkType = "n/a",
+                    internetReachable = false,
+                    validated = false,
+                    metered = false,
+                    downstreamMbps = "n/a",
+                    upstreamMbps = "n/a",
+                    ssid = "n/a",
+                    bssid = "n/a",
+                    signalStrength = "n/a",
+                    privateIpAddress = "n/a",
+                    gatewayAddress = "n/a",
+                    ipv6Address = "n/a",
+                    dnsServers = listOf("n/a"),
+                    carrierName = "n/a",
+                )
         val network = connectivityManager.activeNetwork
         val capabilities = network?.let(connectivityManager::getNetworkCapabilities)
         val linkProperties = network?.let(connectivityManager::getLinkProperties)
@@ -486,8 +530,11 @@ class AndroidNetworkDiagnosticsRepository(
             publicSets.size > 1 && publicSets.reduce { acc, next -> acc.intersect(next) }.isNotEmpty()
         }
 
+        val allServersFailed = systemNoValidAnswers && !publicHasValidAnswers
+
         val status = when {
             anyPrivateOrReserved -> DnsAnalysisStatus.Blocked
+            allServersFailed -> DnsAnalysisStatus.Inconclusive
             systemLikelyNxdomain && publicHasValidAnswers -> DnsAnalysisStatus.Blocked
             systemNoValidAnswers && publicHasValidAnswers -> DnsAnalysisStatus.Blocked
             anySharedAddress -> DnsAnalysisStatus.Ok
@@ -497,6 +544,7 @@ class AndroidNetworkDiagnosticsRepository(
 
         val summary = when {
             anyPrivateOrReserved -> context.getString(R.string.dns_summary_private_reserved)
+            allServersFailed -> context.getString(R.string.dns_summary_all_failed)
             systemLikelyNxdomain && publicHasValidAnswers ->
                 context.getString(R.string.dns_summary_nxdomain_public_answers)
             systemNoValidAnswers && publicHasValidAnswers ->
@@ -588,11 +636,11 @@ class AndroidNetworkDiagnosticsRepository(
         val validCount = count.also {
             require(it in 1..100) { "Ping count must be between 1 and 100" }
         }
-        runCatching {
+        try {
             runSystemPing(normalizedHost, validCount)
-        }.recoverCatching {
+        } catch (_: SystemPingUnavailableException) {
             runTcpPing(normalizedHost, validCount)
-        }.getOrThrow()
+        }
     }
 
     override suspend fun runTraceroute(host: String): TracerouteResult = withContext(Dispatchers.IO) {
@@ -628,7 +676,23 @@ class AndroidNetworkDiagnosticsRepository(
         fallbackUsed: Boolean,
         fallbackReason: String?,
     ): ConnectivityTestResult {
-        val metrics = OkHttpProbeMetrics()
+        val parsedUrl = target.url.toHttpUrlOrNull()
+        if (parsedUrl == null) {
+            return connectivityResult(
+                target = target,
+                steps = listOf(
+                    ConnectivityStepResult(
+                        stage = "HTTP",
+                        success = false,
+                        summary = context.getString(R.string.connectivity_http_failed),
+                    )
+                ),
+                fallbackUsed = fallbackUsed,
+                fallbackReason = fallbackReason,
+            )
+        }
+
+        val metrics = OkHttpProbeMetrics(isHttpsTarget = parsedUrl.isHttps)
         val steps = mutableListOf<ConnectivityStepResult>()
         runCatching {
             executeOkHttpConnectivityProbe(target.url, metrics).use { response ->
@@ -660,15 +724,17 @@ class AndroidNetworkDiagnosticsRepository(
             )
         }
 
-        val tlsStep = buildTlsConnectivityStep(metrics)
-        steps += tlsStep
-        if (!tlsStep.success) {
-            return connectivityResult(
-                target = target,
-                steps = steps,
-                fallbackUsed = fallbackUsed,
-                fallbackReason = fallbackReason,
-            )
+        if (metrics.isHttpsTarget || metrics.secureConnectStarted) {
+            val tlsStep = buildTlsConnectivityStep(metrics)
+            steps += tlsStep
+            if (!tlsStep.success) {
+                return connectivityResult(
+                    target = target,
+                    steps = steps,
+                    fallbackUsed = fallbackUsed,
+                    fallbackReason = fallbackReason,
+                )
+            }
         }
 
         steps += buildHttpConnectivityStep(metrics)
@@ -699,13 +765,15 @@ class AndroidNetworkDiagnosticsRepository(
 
     private fun buildDnsConnectivityStep(metrics: OkHttpProbeMetrics): ConnectivityStepResult {
         val message = metrics.failure?.message ?: context.getString(R.string.connectivity_dns_failed)
-        return if (metrics.dnsFinished && metrics.dnsTimeMs != null) {
+        val dnsBypassedAndConnected = !metrics.dnsStarted &&
+            (metrics.tcpConnected || metrics.connectFinished || metrics.httpStatusCode != null)
+        return if ((metrics.dnsFinished && metrics.dnsTimeMs != null) || dnsBypassedAndConnected) {
             ConnectivityStepResult(
                 stage = context.getString(R.string.stage_dns),
                 success = true,
                 summary = context.getString(
                     R.string.connectivity_dns_success,
-                    metrics.dnsResolvedIp ?: context.getString(R.string.connectivity_dns_resolved),
+                    metrics.dnsResolvedIp ?: metrics.resolvedIpOrNull() ?: context.getString(R.string.connectivity_dns_resolved),
                     metrics.dnsTimeMs ?: 0,
                 ),
             )
@@ -720,7 +788,7 @@ class AndroidNetworkDiagnosticsRepository(
 
     private fun buildTcpConnectivityStep(metrics: OkHttpProbeMetrics): ConnectivityStepResult {
         val message = metrics.failure?.message ?: context.getString(R.string.connectivity_tcp_failed)
-        return if (metrics.connectFinished && metrics.tcpTimeMs != null) {
+        return if ((metrics.tcpConnected || metrics.connectFinished) && metrics.tcpTimeMs != null) {
             ConnectivityStepResult(
                 stage = context.getString(R.string.stage_tcp),
                 success = true,
@@ -801,10 +869,14 @@ class AndroidNetworkDiagnosticsRepository(
         host: String,
         count: Int,
     ): PingResult {
-        val output = runCommandCandidates(
-            listOf("/system/bin/ping", "-c", count.toString(), "-W", "2", "--", host),
-            listOf("ping", "-c", count.toString(), "-W", "2", "--", host),
-        )
+        val output = try {
+            runCommandCandidates(
+                listOf("/system/bin/ping", "-c", count.toString(), "-W", "2", "--", host),
+                listOf("ping", "-c", count.toString(), "-W", "2", "--", host),
+            )
+        } catch (error: Exception) {
+            throw SystemPingUnavailableException(error)
+        }
         val latencies = latencyRegex.findAll(output)
             .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
             .toList()
@@ -815,12 +887,12 @@ class AndroidNetworkDiagnosticsRepository(
         )
     }
 
-    private fun runTcpPing(
+    private suspend fun runTcpPing(
         host: String,
         count: Int,
     ): PingResult {
         val latencies = mutableListOf<Double>()
-        repeat(count) {
+        repeat(count) { index ->
             val latency = runCatching {
                 measureNanoTime {
                     Socket().use { socket ->
@@ -831,7 +903,9 @@ class AndroidNetworkDiagnosticsRepository(
             if (latency != null) {
                 latencies += latency
             }
-            Thread.sleep(150)
+            if (index < count - 1) {
+                delay(150)
+            }
         }
         return buildPingResult(
             host = host,
@@ -876,8 +950,11 @@ class AndroidNetworkDiagnosticsRepository(
                 latencyMs = latency,
                 timeout = timeout,
             )
-            val reachedDestination = ip != null &&
-                (ip == destinationAddress || !output.contains("Time to live exceeded", ignoreCase = true))
+            val isTtlExceeded = output.contains("Time to live exceeded", ignoreCase = true) ||
+                output.contains("Hop limit exceeded", ignoreCase = true) ||
+                output.contains("Time exceeded", ignoreCase = true)
+            val reachedDestination = ip != null && !isTtlExceeded &&
+                (ip == destinationAddress || output.contains("bytes from", ignoreCase = true))
             if (reachedDestination) {
                 break
             }
@@ -1220,18 +1297,40 @@ class AndroidNetworkDiagnosticsRepository(
                     appendLine("Hop ${hop.hopNumber}: ${hop.hostname ?: "-"} ${hop.ipAddress ?: "*"} ${hop.latencyMs?.let { latency -> "${latency} ms" } ?: "timeout"}")
                 }
             }
+            report.connectivityTest?.let {
+                appendLine()
+                appendLine("Connectivity test")
+                appendLine("Endpoint: ${it.endpointLabel}")
+                it.steps.forEach { step ->
+                    appendLine("${step.stage}: ${step.summary}")
+                }
+            }
             report.dnsAnalysis?.let {
                 appendLine()
-            appendLine("DNS status: ${context.getString(it.status.titleResId())}")
+                appendLine("DNS status: ${context.getString(it.status.titleResId())}")
                 appendLine(it.summary)
+            }
+            report.protocolAnalysis?.let {
+                appendLine()
+                appendLine("Protocol analysis")
+                it.observations.forEach { observation ->
+                    appendLine("${observation.title}: ${observation.summary}")
+                }
             }
             report.tlsAnalysis?.let {
                 appendLine()
-            appendLine("TLS status: ${context.getString(it.status.titleResId())}")
+                appendLine("TLS status: ${context.getString(it.status.titleResId())}")
             }
             report.sniMitmAnalysis?.let {
                 appendLine()
-            appendLine("SNI status: ${context.getString(it.status.titleResId())}")
+                appendLine("SNI status: ${context.getString(it.status.titleResId())}")
+            }
+            if (report.websiteAccessibilityResults.isNotEmpty()) {
+                appendLine()
+                appendLine("Website accessibility")
+                report.websiteAccessibilityResults.forEach { result ->
+                    appendLine("${result.serviceName}: ${context.getString(result.status.titleResId())}")
+                }
             }
         }
     }
@@ -2296,7 +2395,7 @@ class AndroidNetworkDiagnosticsRepository(
             return "n/a"
         }
         val telephonyManager =
-            context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
+            context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager ?: return "n/a"
         return telephonyManager.networkOperatorName?.takeIf { it.isNotBlank() } ?: "n/a"
     }
 
@@ -2308,8 +2407,7 @@ class AndroidNetworkDiagnosticsRepository(
                 signalStrength = "n/a",
             )
         }
-        val wifiManager = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-        val wifiInfo = wifiManager?.connectionInfo
+        val wifiInfo = capabilities.transportInfo as? WifiInfo
 
         val ssid = wifiInfo?.ssid
             ?.removeSurrounding("\"")
@@ -2353,20 +2451,24 @@ class AndroidNetworkDiagnosticsRepository(
                         recordType = "A",
                         transport = DnsLookupTransport.System,
                         addresses = ipv4,
-                        responseCode = if (ipv4.isEmpty()) 0 else 0,
+                        responseCode = 0,
                         error = if (ipv4.isEmpty()) context.getString(R.string.dns_no_records, "A") else null,
                     ),
                     DnsRecordResult(
                         recordType = "AAAA",
                         transport = DnsLookupTransport.System,
                         addresses = ipv6,
-                        responseCode = if (ipv6.isEmpty()) 0 else 0,
+                        responseCode = 0,
                         error = if (ipv6.isEmpty()) context.getString(R.string.dns_no_records, "AAAA") else null,
                     ),
                 ),
             )
         }.getOrElse { error ->
-            val isNxdomain = error.javaClass.simpleName.contains("UnknownHost", ignoreCase = true)
+            val msg = error.message.orEmpty()
+            val isTransientFailure = msg.contains("timed out", ignoreCase = true) ||
+                msg.contains("EAI_AGAIN", ignoreCase = true) ||
+                msg.contains("unreachable", ignoreCase = true)
+            val isNxdomain = error is UnknownHostException && !isTransientFailure
             DnsServerResult(
                 serverName = context.getString(R.string.dns_server_system),
                 serverAddress = context.getString(R.string.dns_server_system_address),
@@ -2608,13 +2710,4 @@ private fun extractDnsResponseCode(message: String?): Int? {
         message?.contains("NXDOMAIN", ignoreCase = true) == true -> 3
         else -> null
     }
-}
-
-private fun isPrivateOrReservedIp(ip: String): Boolean {
-    if (ip == "0.0.0.0") return true
-    if (ip.startsWith("127.")) return true
-    if (ip.startsWith("10.")) return true
-    if (ip.startsWith("192.168.")) return true
-    if (ip.matches(Regex("^172\\.(1[6-9]|2\\d|3[0-1])\\..*"))) return true
-    return false
 }

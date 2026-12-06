@@ -260,6 +260,7 @@
     <string name="dns_summary_shared_ip">Системный и публичные резолверы совпали хотя бы по одному IP-адресу.</string>
     <string name="dns_summary_no_shared_ips">Публичные резолверы согласуются друг с другом, но не с системным резолвером.</string>
     <string name="dns_summary_cdn_variation">Резолверы вернули разные ответы, что может объясняться вариативностью CDN.</string>
+    <string name="dns_summary_all_failed">Ни один из DNS-резолверов не вернул корректный ответ. Проверьте подключение к сети.</string>
     <string name="dns_server_system">Системный DNS</string>
     <string name="dns_server_system_address">Резолвер Android</string>
     <string name="dns_no_records">Записи %1$s не найдены</string>
@@ -432,6 +433,10 @@
     <string name="home_summary_reason_websites_unstable_message">Соединение доходило до сайтов, но HTTP-результат был частичным или нестабильным, поэтому сигнал пока недостаточно сильный.</string>
     <string name="home_summary_reason_dns_blocked_title">DNS выглядит заблокированным</string>
     <string name="home_summary_reason_dns_blocked_message">Системный резолвер вернул заблокированный или явно нетипичный результат по сравнению с публичными DNS-резолверами.</string>
+    <string name="home_summary_reason_dns_suspicious_title">Ответы DNS выглядят подозрительно</string>
+    <string name="home_summary_reason_dns_suspicious_message">Публичные DNS-резолверы совпали между собой, но системный резолвер вернул другие IP-адреса.</string>
+    <string name="home_summary_reason_dns_inconclusive_title">Результат DNS неоднозначен</string>
+    <string name="home_summary_reason_dns_inconclusive_message">Ни один DNS-резолвер не вернул валидных ответов, поэтому Shannon не смог оценить состояние DNS.</string>
     <string name="home_summary_reason_tls_chain_title">Цепочка сертификатов выглядела необычно</string>
     <string name="home_summary_reason_tls_chain_message">Как минимум одно TLS-рукопожатие вернуло укороченную или необычную цепочку сертификатов, которую стоит проверить вручную.</string>
     <string name="home_summary_reason_tls_downgrade_title">TLS мог быть понижен</string>

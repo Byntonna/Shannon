@@ -3,12 +3,14 @@ package com.example.shannon.data
 import android.content.Context
 import com.google.android.gms.net.CronetProviderInstaller
 import com.google.android.gms.tasks.Tasks
+import java.io.IOException
 import java.net.SocketTimeoutException
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.chromium.net.CronetEngine
 import org.chromium.net.CronetException
 import org.chromium.net.UrlRequest
@@ -22,9 +24,15 @@ internal data class CronetHttp3Result(
 
 internal class CronetHttp3Probe(
     context: Context,
+    private val quicHintHosts: List<String> = emptyList(),
 ) {
     private val appContext = context.applicationContext
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val threadCounter = AtomicInteger(1)
+    private val executor: ExecutorService = Executors.newFixedThreadPool(2) { runnable ->
+        Thread(runnable, "shannon-cronet-${threadCounter.getAndIncrement()}").apply {
+            isDaemon = true
+        }
+    }
 
     @Volatile
     private var engine: CronetEngine? = null
@@ -64,12 +72,14 @@ internal class CronetHttp3Probe(
         engine?.let { return it }
         return synchronized(this) {
             engine?.let { return@synchronized it }
-            CronetEngine.Builder(appContext)
+            val builder = CronetEngine.Builder(appContext)
                 .enableQuic(true)
                 .enableHttp2(true)
                 .enableBrotli(true)
-                .build()
-                .also { engine = it }
+            quicHintHosts.distinct().forEach { host ->
+                builder.addQuicHint(host, 443, 443)
+            }
+            builder.build().also { engine = it }
         }
     }
 }
@@ -77,6 +87,7 @@ internal class CronetHttp3Probe(
 private class BlockingUrlRequestCallback : UrlRequest.Callback() {
     private val latch = CountDownLatch(1)
     private val responseBuffer = ByteBuffer.allocateDirect(16 * 1024)
+    private val redirectCount = AtomicInteger(0)
 
     @Volatile
     private var request: UrlRequest? = null
@@ -107,6 +118,19 @@ private class BlockingUrlRequestCallback : UrlRequest.Callback() {
         info: UrlResponseInfo,
         newLocationUrl: String,
     ) {
+        val currentUrl = info.url
+        if (currentUrl.startsWith("https://", ignoreCase = true) &&
+            newLocationUrl.startsWith("http://", ignoreCase = true)
+        ) {
+            failure = IOException("Refusing HTTPS to HTTP downgrade redirect")
+            request.cancel()
+            return
+        }
+        if (redirectCount.incrementAndGet() > MAX_REDIRECTS) {
+            failure = IOException("Too many HTTP/3 redirects")
+            request.cancel()
+            return
+        }
         request.followRedirect()
     }
 
@@ -151,5 +175,7 @@ private class BlockingUrlRequestCallback : UrlRequest.Callback() {
         latch.countDown()
     }
 }
+
+private const val MAX_REDIRECTS = 5
 
 private fun Long.toMillis(): Long = this / 1_000_000

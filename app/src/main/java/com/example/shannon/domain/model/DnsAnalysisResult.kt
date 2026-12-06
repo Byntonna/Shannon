@@ -11,6 +11,7 @@ enum class DnsAnalysisStatus {
     CdnVariation,
     Suspicious,
     Blocked,
+    Inconclusive,
 }
 
 data class DnsRecordResult(

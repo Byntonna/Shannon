@@ -446,6 +446,7 @@ private fun dnsStatus(uiState: DiagnosticsUiState): HomeEntryStatus {
         DnsAnalysisStatus.CdnVariation -> HomeEntryStatus(context.getString(R.string.dns_status_variation), HomeEntryTone.Neutral)
         DnsAnalysisStatus.Suspicious   -> HomeEntryStatus(context.getString(R.string.status_suspicious), HomeEntryTone.Warning)
         DnsAnalysisStatus.Blocked      -> HomeEntryStatus(context.getString(R.string.status_blocked), HomeEntryTone.Error)
+        DnsAnalysisStatus.Inconclusive -> HomeEntryStatus(context.getString(R.string.status_inconclusive), HomeEntryTone.Neutral)
     }
 }
 

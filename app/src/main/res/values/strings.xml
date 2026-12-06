@@ -314,6 +314,7 @@
     <string name="dns_summary_shared_ip">System and public resolvers shared at least one IP address.</string>
     <string name="dns_summary_no_shared_ips">Public resolvers agreed with each other, but not with the system resolver.</string>
     <string name="dns_summary_cdn_variation">Resolvers returned different answers, which may reflect CDN variation.</string>
+    <string name="dns_summary_all_failed">No DNS resolvers returned valid answers. Check your network connection.</string>
     <string name="dns_server_system">System DNS</string>
     <string name="dns_server_system_address">Android resolver</string>
     <string name="dns_no_records">No %1$s records returned</string>
@@ -624,6 +625,10 @@
     <string name="home_summary_reason_websites_unstable_message">The connection reached the sites, but the HTTP result was partial or unstable, so the signal is not strong enough yet.</string>
     <string name="home_summary_reason_dns_blocked_title">DNS looks blocked</string>
     <string name="home_summary_reason_dns_blocked_message">The system resolver returned a blocked or clearly abnormal result compared with public DNS resolvers.</string>
+    <string name="home_summary_reason_dns_suspicious_title">DNS answers look suspicious</string>
+    <string name="home_summary_reason_dns_suspicious_message">Public DNS resolvers agreed with each other, while the system resolver returned different IP addresses.</string>
+    <string name="home_summary_reason_dns_inconclusive_title">DNS check was inconclusive</string>
+    <string name="home_summary_reason_dns_inconclusive_message">None of the DNS resolvers returned valid answers, so Shannon could not classify DNS behavior.</string>
     <string name="home_summary_reason_tls_chain_title">The certificate chain looked unusual</string>
     <string name="home_summary_reason_tls_chain_message">At least one TLS handshake returned a shorter or unusual certificate chain that deserves manual review.</string>
     <string name="home_summary_reason_tls_downgrade_title">TLS may have been downgraded</string>

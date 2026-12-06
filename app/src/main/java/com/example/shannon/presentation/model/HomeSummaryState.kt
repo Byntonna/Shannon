@@ -62,6 +62,65 @@ fun DiagnosticsUiState.homeSummaryState(): HomeSummaryState {
         }
     }
 
+    fun addWarningReasons() {
+        if (sniMitmAnalysisResult?.status == SniAnalysisStatus.SniFilteringSuspected) {
+            addReason(
+                titleResId = R.string.home_summary_reason_sni_filtering_title,
+                descriptionResId = R.string.home_summary_reason_sni_filtering_message,
+                destination = DiagnosticsDestination.SniMitmAnalysis,
+            )
+        }
+        if (sniMitmAnalysisResult?.status == SniAnalysisStatus.TlsInterceptionSuspected) {
+            addReason(
+                titleResId = R.string.home_summary_reason_sni_tls_interception_title,
+                descriptionResId = R.string.home_summary_reason_sni_tls_interception_message,
+                destination = DiagnosticsDestination.SniMitmAnalysis,
+            )
+        }
+        if (tlsAnalysisResult?.status == TlsAnalysisHeuristicStatus.UnusualCertificateChain) {
+            addReason(
+                titleResId = R.string.home_summary_reason_tls_chain_title,
+                descriptionResId = R.string.home_summary_reason_tls_chain_message,
+                destination = DiagnosticsDestination.TlsAnalysis,
+            )
+        }
+        if (tlsAnalysisResult?.status == TlsAnalysisHeuristicStatus.TlsDowngradeSuspected) {
+            addReason(
+                titleResId = R.string.home_summary_reason_tls_downgrade_title,
+                descriptionResId = R.string.home_summary_reason_tls_downgrade_message,
+                destination = DiagnosticsDestination.TlsAnalysis,
+            )
+        }
+        if (dnsAnalysisResult?.status == DnsAnalysisStatus.Blocked) {
+            addReason(
+                titleResId = R.string.home_summary_reason_dns_blocked_title,
+                descriptionResId = R.string.home_summary_reason_dns_blocked_message,
+                destination = DiagnosticsDestination.DnsAnalysis,
+            )
+        }
+        if (dnsAnalysisResult?.status == DnsAnalysisStatus.Suspicious) {
+            addReason(
+                titleResId = R.string.home_summary_reason_dns_suspicious_title,
+                descriptionResId = R.string.home_summary_reason_dns_suspicious_message,
+                destination = DiagnosticsDestination.DnsAnalysis,
+            )
+        }
+        if (hasLimitedWebsites) {
+            addReason(
+                titleResId = R.string.home_summary_reason_websites_limited_title,
+                descriptionResId = R.string.home_summary_reason_websites_limited_message,
+                destination = DiagnosticsDestination.WebsiteAccessibility,
+            )
+        }
+        if (hasConnectivityFailure) {
+            addReason(
+                titleResId = R.string.home_summary_reason_connectivity_failed_title,
+                descriptionResId = R.string.home_summary_reason_connectivity_failed_message,
+                destination = DiagnosticsDestination.ConnectivityTest,
+            )
+        }
+    }
+
     val state = when {
         sniMitmAnalysisResult?.status == SniAnalysisStatus.MitmSuspected ||
             tlsAnalysisResult?.status == TlsAnalysisHeuristicStatus.TlsInterceptionSuspected -> {
@@ -79,6 +138,7 @@ fun DiagnosticsUiState.homeSummaryState(): HomeSummaryState {
                     destination = DiagnosticsDestination.TlsAnalysis,
                 )
             }
+            addWarningReasons()
 
             HomeSummaryState(
                 titleResId = R.string.home_summary_tampering_title,
@@ -93,57 +153,10 @@ fun DiagnosticsUiState.homeSummaryState(): HomeSummaryState {
             tlsAnalysisResult?.status == TlsAnalysisHeuristicStatus.UnusualCertificateChain ||
             tlsAnalysisResult?.status == TlsAnalysisHeuristicStatus.TlsDowngradeSuspected ||
             dnsAnalysisResult?.status == DnsAnalysisStatus.Blocked ||
+            dnsAnalysisResult?.status == DnsAnalysisStatus.Suspicious ||
             hasLimitedWebsites ||
             hasConnectivityFailure -> {
-            if (sniMitmAnalysisResult?.status == SniAnalysisStatus.SniFilteringSuspected) {
-                addReason(
-                    titleResId = R.string.home_summary_reason_sni_filtering_title,
-                    descriptionResId = R.string.home_summary_reason_sni_filtering_message,
-                    destination = DiagnosticsDestination.SniMitmAnalysis,
-                )
-            }
-            if (sniMitmAnalysisResult?.status == SniAnalysisStatus.TlsInterceptionSuspected) {
-                addReason(
-                    titleResId = R.string.home_summary_reason_sni_tls_interception_title,
-                    descriptionResId = R.string.home_summary_reason_sni_tls_interception_message,
-                    destination = DiagnosticsDestination.SniMitmAnalysis,
-                )
-            }
-            if (tlsAnalysisResult?.status == TlsAnalysisHeuristicStatus.UnusualCertificateChain) {
-                addReason(
-                    titleResId = R.string.home_summary_reason_tls_chain_title,
-                    descriptionResId = R.string.home_summary_reason_tls_chain_message,
-                    destination = DiagnosticsDestination.TlsAnalysis,
-                )
-            }
-            if (tlsAnalysisResult?.status == TlsAnalysisHeuristicStatus.TlsDowngradeSuspected) {
-                addReason(
-                    titleResId = R.string.home_summary_reason_tls_downgrade_title,
-                    descriptionResId = R.string.home_summary_reason_tls_downgrade_message,
-                    destination = DiagnosticsDestination.TlsAnalysis,
-                )
-            }
-            if (dnsAnalysisResult?.status == DnsAnalysisStatus.Blocked) {
-                addReason(
-                    titleResId = R.string.home_summary_reason_dns_blocked_title,
-                    descriptionResId = R.string.home_summary_reason_dns_blocked_message,
-                    destination = DiagnosticsDestination.DnsAnalysis,
-                )
-            }
-            if (hasLimitedWebsites) {
-                addReason(
-                    titleResId = R.string.home_summary_reason_websites_limited_title,
-                    descriptionResId = R.string.home_summary_reason_websites_limited_message,
-                    destination = DiagnosticsDestination.WebsiteAccessibility,
-                )
-            }
-            if (hasConnectivityFailure) {
-                addReason(
-                    titleResId = R.string.home_summary_reason_connectivity_failed_title,
-                    descriptionResId = R.string.home_summary_reason_connectivity_failed_message,
-                    destination = DiagnosticsDestination.ConnectivityTest,
-                )
-            }
+            addWarningReasons()
 
             HomeSummaryState(
                 titleResId = R.string.home_summary_limited_title,
@@ -156,6 +169,7 @@ fun DiagnosticsUiState.homeSummaryState(): HomeSummaryState {
         !hasKeyResults ||
             tlsAnalysisResult?.status == TlsAnalysisHeuristicStatus.Inconclusive ||
             sniMitmAnalysisResult?.status == SniAnalysisStatus.Inconclusive ||
+            dnsAnalysisResult?.status == DnsAnalysisStatus.Inconclusive ||
             hasUnstableWebsites -> {
             if (!hasKeyResults) {
                 addReason(
@@ -175,6 +189,13 @@ fun DiagnosticsUiState.homeSummaryState(): HomeSummaryState {
                     titleResId = R.string.home_summary_reason_sni_inconclusive_title,
                     descriptionResId = R.string.home_summary_reason_sni_inconclusive_message,
                     destination = DiagnosticsDestination.SniMitmAnalysis,
+                )
+            }
+            if (dnsAnalysisResult?.status == DnsAnalysisStatus.Inconclusive) {
+                addReason(
+                    titleResId = R.string.home_summary_reason_dns_inconclusive_title,
+                    descriptionResId = R.string.home_summary_reason_dns_inconclusive_message,
+                    destination = DiagnosticsDestination.DnsAnalysis,
                 )
             }
             if (hasUnstableWebsites) {
