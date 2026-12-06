@@ -411,6 +411,12 @@
     <string name="report_section_ping">Ping</string>
     <string name="report_section_traceroute">Traceroute</string>
     <string name="report_section_websites">Websites</string>
+    <string name="report_include_sensitive_title">Include network identifiers</string>
+    <string name="report_include_sensitive_subtitle">Mask SSID, BSSID, local IPs, gateway, DNS servers, and carrier by default.</string>
+    <string name="report_sensitive_confirm_title">Include sensitive network data?</string>
+    <string name="report_sensitive_confirm_message">Are you sure you want to enable this option? If enabled, the exported report will include your Wi-Fi SSID, BSSID (router MAC address), local IPv4/IPv6 addresses, gateway, DNS servers, and mobile carrier name.</string>
+    <string name="report_sensitive_confirm_enable">Enable</string>
+    <string name="report_sensitive_confirm_cancel">Cancel</string>
 
     <string name="sni_intro">Compare normal SNI, alternative SNI, no SNI, and random SNI handshakes to look for selective TLS interference and MITM signals.</string>
     <string name="sni_description">@string/sni_intro</string>

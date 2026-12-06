@@ -119,6 +119,7 @@ fun NetworkDiagnosticsRoute(
         onRunPing = viewModel::launchPing,
         onUpdateTracerouteHost = viewModel::updateTracerouteHost,
         onRunTraceroute = viewModel::launchTraceroute,
+        onSetIncludeSensitiveReportData = viewModel::setIncludeSensitiveReportData,
         onExportReport = viewModel::exportReport,
         onOpenAboutShannon = { viewModel.openScreen(DiagnosticsDestination.About) },
     )
@@ -442,6 +443,7 @@ private fun NetworkDiagnosticsScreenPreview() {
             onRunPing = {},
             onUpdateTracerouteHost = {},
             onRunTraceroute = {},
+            onSetIncludeSensitiveReportData = {},
             onExportReport = {},
             onOpenAboutShannon = {},
         )

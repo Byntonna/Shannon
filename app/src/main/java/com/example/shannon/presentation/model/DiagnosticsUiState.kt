@@ -65,4 +65,5 @@ data class DiagnosticsUiState(
     val pendingSharedReportPath: String? = null,
     val pendingSharedReportFormat: ReportFormat? = null,
     val reportError: String? = null,
+    val includeSensitiveReportData: Boolean = false,
 )

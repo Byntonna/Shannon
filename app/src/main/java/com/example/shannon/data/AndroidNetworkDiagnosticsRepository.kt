@@ -68,9 +68,9 @@ import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import java.io.ByteArrayOutputStream
-import java.io.BufferedReader
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -81,8 +81,6 @@ import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.UnknownHostException
 import java.net.URL
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.security.interfaces.ECPublicKey
@@ -319,6 +317,14 @@ class AndroidNetworkDiagnosticsRepository(
             .first()
     }
 
+    private val secureRandom = SecureRandom()
+
+    /**
+     * Strictly scoped to SNI/MITM diagnostic handshakes where Shannon must inspect untrusted or
+     * mismatched server certificates presented by the network. No application data or credentials
+     * are transmitted over these sockets, and every chain is explicitly validated against
+     * [systemTrustManager] and [CertificateHostnameVerifier] immediately after the handshake.
+     */
     private val permissiveSslSocketFactory: SSLSocketFactory by lazy {
         val trustAllManager = object : X509TrustManager {
             override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) = Unit
@@ -422,7 +428,7 @@ class AndroidNetworkDiagnosticsRepository(
         }
 
     override suspend fun performDnsAnalysis(domain: String): DnsAnalysisResult = withContext(Dispatchers.IO) {
-        val normalizedDomain = domain.trim().ifBlank { "example.com" }
+        val normalizedDomain = normalizeAndValidateDnsDomain(domain.trim().ifBlank { "example.com" })
         val results = coroutineScope {
             listOf(
                 async { resolveWithSystemDns(normalizedDomain) },
@@ -578,16 +584,19 @@ class AndroidNetworkDiagnosticsRepository(
     }
 
     override suspend fun runPing(host: String, count: Int): PingResult = withContext(Dispatchers.IO) {
-        val normalizedHost = host.trim().ifBlank { "1.1.1.1" }
+        val normalizedHost = validateHostOrIp(host.trim().ifBlank { "1.1.1.1" })
+        val validCount = count.also {
+            require(it in 1..100) { "Ping count must be between 1 and 100" }
+        }
         runCatching {
-            runSystemPing(normalizedHost, count)
+            runSystemPing(normalizedHost, validCount)
         }.recoverCatching {
-            runTcpPing(normalizedHost, count)
+            runTcpPing(normalizedHost, validCount)
         }.getOrThrow()
     }
 
     override suspend fun runTraceroute(host: String): TracerouteResult = withContext(Dispatchers.IO) {
-        val normalizedHost = host.trim().ifBlank { "google.com" }
+        val normalizedHost = validateHostOrIp(host.trim().ifBlank { "google.com" })
         runPingTraceroute(normalizedHost, maxHops = 12)
     }
 
@@ -596,9 +605,22 @@ class AndroidNetworkDiagnosticsRepository(
         format: ReportFormat,
     ): String = withContext(Dispatchers.IO) {
         val reportsDir = File(context.cacheDir, "reports").apply { mkdirs() }
+        pruneOldReports(reportsDir)
         val file = File(reportsDir, "shannon_report_${report.timestamp}.${format.extension}")
         file.writeText(formatReport(report, format))
         file.absolutePath
+    }
+
+    private fun pruneOldReports(reportsDir: File) {
+        val cutoffMillis = System.currentTimeMillis() - REPORT_RETENTION_MS
+        val existingFiles = reportsDir.listFiles()?.filter { it.isFile }.orEmpty()
+        existingFiles.filter { it.lastModified() < cutoffMillis }.forEach { it.delete() }
+        val remaining = reportsDir.listFiles()?.filter { it.isFile }
+            ?.sortedByDescending { it.lastModified() }
+            .orEmpty()
+        if (remaining.size > MAX_CACHED_REPORTS) {
+            remaining.drop(MAX_CACHED_REPORTS).forEach { it.delete() }
+        }
     }
 
     private fun runSingleEndpointTest(
@@ -780,8 +802,8 @@ class AndroidNetworkDiagnosticsRepository(
         count: Int,
     ): PingResult {
         val output = runCommandCandidates(
-            listOf("/system/bin/ping", "-c", count.toString(), "-W", "2", host),
-            listOf("ping", "-c", count.toString(), "-W", "2", host),
+            listOf("/system/bin/ping", "-c", count.toString(), "-W", "2", "--", host),
+            listOf("ping", "-c", count.toString(), "-W", "2", "--", host),
         )
         val latencies = latencyRegex.findAll(output)
             .mapNotNull { it.groupValues.getOrNull(1)?.toDoubleOrNull() }
@@ -834,12 +856,14 @@ class AndroidNetworkDiagnosticsRepository(
         host: String,
         maxHops: Int,
     ): TracerouteResult {
-        val destinationAddress = InetAddress.getByName(host).hostAddress ?: host
+        val destinationAddress = validateHostOrIp(
+            InetAddress.getByName(host).hostAddress ?: host
+        )
         val hops = mutableListOf<TracerouteHop>()
         for (ttl in 1..maxHops) {
             val output = runCommandCandidates(
-                listOf("/system/bin/ping", "-c", "1", "-W", "1", "-t", ttl.toString(), host),
-                listOf("ping", "-c", "1", "-W", "1", "-t", ttl.toString(), host),
+                listOf("/system/bin/ping", "-c", "1", "-W", "1", "-t", ttl.toString(), "--", destinationAddress),
+                listOf("ping", "-c", "1", "-W", "1", "-t", ttl.toString(), "--", destinationAddress),
             )
             val ip = extractTracerouteIp(output)
             val latency = latencyRegex.find(output)?.groupValues?.getOrNull(1)?.toDoubleOrNull()
@@ -880,11 +904,42 @@ class AndroidNetworkDiagnosticsRepository(
         val process = ProcessBuilder(command)
             .redirectErrorStream(true)
             .start()
-        if (!process.waitFor(15, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            throw SocketTimeoutException("Command timed out: ${command.firstOrNull()}")
+        val outputStream = ByteArrayOutputStream()
+        val readerThread = Thread {
+            runCatching {
+                process.inputStream.use { input ->
+                    val buffer = ByteArray(4_096)
+                    var totalBytes = 0
+                    while (totalBytes < MAX_COMMAND_OUTPUT_BYTES) {
+                        val read = input.read(
+                            buffer,
+                            0,
+                            minOf(buffer.size, MAX_COMMAND_OUTPUT_BYTES - totalBytes),
+                        )
+                        if (read <= 0) break
+                        outputStream.write(buffer, 0, read)
+                        totalBytes += read
+                    }
+                }
+            }
+        }.apply {
+            isDaemon = true
+            start()
         }
-        return process.inputStream.bufferedReader().use { it.readText() }
+        return try {
+            if (!process.waitFor(15, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                readerThread.join(1_000)
+                throw SocketTimeoutException("Command timed out: ${command.firstOrNull()}")
+            }
+            readerThread.join(1_000)
+            outputStream.toString(Charsets.UTF_8.name())
+        } finally {
+            runCatching { process.outputStream.close() }
+            runCatching { process.inputStream.close() }
+            runCatching { process.errorStream.close() }
+            process.destroy()
+        }
     }
 
     private fun extractTracerouteIp(output: String): String? {
@@ -914,7 +969,8 @@ class AndroidNetworkDiagnosticsRepository(
     private fun buildJsonReport(report: NetworkDiagnosticReport): JSONObject {
         return JSONObject().apply {
             put("timestamp", report.timestamp)
-            report.overview?.let { overview ->
+            put("includeSensitiveNetworkDetails", report.includeSensitiveNetworkDetails)
+            report.overview?.redactedIfNeeded(report.includeSensitiveNetworkDetails)?.let { overview ->
                 put(
                     "overview",
                     JSONObject().apply {
@@ -1053,7 +1109,7 @@ class AndroidNetworkDiagnosticsRepository(
             appendLine("# Shannon Diagnostic Report")
             appendLine()
             appendLine("Generated at: ${report.timestamp}")
-            report.overview?.let {
+            report.overview?.redactedIfNeeded(report.includeSensitiveNetworkDetails)?.let {
                 appendLine()
                 appendLine("## Network overview")
                 appendLine("- Network type: ${it.networkType}")
@@ -1135,7 +1191,7 @@ class AndroidNetworkDiagnosticsRepository(
         return buildString {
             appendLine("Shannon Diagnostic Report")
             appendLine("Timestamp: ${report.timestamp}")
-            report.overview?.let {
+            report.overview?.redactedIfNeeded(report.includeSensitiveNetworkDetails)?.let {
                 appendLine()
                 appendLine("Network overview")
                 appendLine("Network type: ${it.networkType}")
@@ -1200,9 +1256,9 @@ class AndroidNetworkDiagnosticsRepository(
                 probe.socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
                 probe.socket.getOutputStream().flush()
 
-                val reader = probe.socket.inputStream.bufferedReader(Charsets.ISO_8859_1)
-                val statusLine = reader.readLine() ?: throw IllegalStateException("No HTTP status line received")
-                drainHeaders(reader)
+                val input = probe.socket.inputStream.buffered()
+                val statusLine = readBoundedLine(input) ?: throw IllegalStateException("No HTTP status line received")
+                drainHeaders(input)
                 val httpTimeMs = (System.nanoTime() - requestStart).toMillis()
                 val httpStatus = parseHttpStatusCode(statusLine)
                 val negotiated = probe.socket.applicationProtocol.takeIf { it.isNotBlank() } ?: "http/1.1"
@@ -1404,9 +1460,9 @@ class AndroidNetworkDiagnosticsRepository(
                 probe.socket.getOutputStream().write(request.toByteArray(Charsets.US_ASCII))
                 probe.socket.getOutputStream().flush()
 
-                val reader = probe.socket.inputStream.bufferedReader(Charsets.ISO_8859_1)
-                val statusLine = reader.readLine() ?: throw IllegalStateException("No WebSocket handshake response")
-                val headers = readHeaders(reader)
+                val input = probe.socket.inputStream.buffered()
+                val statusLine = readBoundedLine(input) ?: throw IllegalStateException("No WebSocket handshake response")
+                val headers = readHeaders(input)
                 val handshakeTimeMs = (System.nanoTime() - requestStart).toMillis()
                 val httpStatus = parseHttpStatusCode(statusLine)
                 val expectedAccept = expectedWebSocketAccept(key)
@@ -1713,7 +1769,7 @@ class AndroidNetworkDiagnosticsRepository(
             val session = socket.session
             val certificates = session.peerCertificates.mapNotNull { it as? X509Certificate }
             val leaf = certificates.firstOrNull()
-            val hostnameMatch = leaf?.let { hostMatchesCertificate(requestedHost, it) }
+            val hostnameMatch = leaf?.let { CertificateHostnameVerifier.matches(requestedHost, it) }
             val trustValidation = validateAgainstSystemTrustStore(certificates)
 
             return SniVariantResult(
@@ -2088,18 +2144,28 @@ class AndroidNetworkDiagnosticsRepository(
         return statusLine.split(" ").getOrNull(1)?.toIntOrNull()
     }
 
-    private fun drainHeaders(reader: BufferedReader) {
+    private fun drainHeaders(input: InputStream) {
+        var count = 0
         while (true) {
-            val line = reader.readLine() ?: return
+            val line = readBoundedLine(input) ?: return
             if (line.isEmpty()) return
+            count++
+            if (count > MAX_HTTP_HEADERS) {
+                throw IOException("Too many HTTP headers")
+            }
         }
     }
 
-    private fun readHeaders(reader: BufferedReader): Map<String, String> {
+    private fun readHeaders(input: InputStream): Map<String, String> {
         val headers = linkedMapOf<String, String>()
+        var count = 0
         while (true) {
-            val line = reader.readLine() ?: break
+            val line = readBoundedLine(input) ?: break
             if (line.isEmpty()) break
+            count++
+            if (count > MAX_HTTP_HEADERS) {
+                throw IOException("Too many HTTP headers")
+            }
             val separator = line.indexOf(':')
             if (separator > 0) {
                 val key = line.substring(0, separator).trim().lowercase(Locale.US)
@@ -2110,9 +2176,31 @@ class AndroidNetworkDiagnosticsRepository(
         return headers
     }
 
+    private fun readBoundedLine(
+        input: InputStream,
+        maxLength: Int = MAX_HTTP_HEADER_LINE_BYTES,
+    ): String? {
+        val buffer = ByteArrayOutputStream()
+        while (true) {
+            val byteRead = input.read()
+            if (byteRead == -1) {
+                return if (buffer.size() == 0) null else buffer.toString(Charsets.ISO_8859_1.name())
+            }
+            if (byteRead == '\n'.code) {
+                break
+            }
+            if (buffer.size() >= maxLength) {
+                throw IOException("HTTP header line too long")
+            }
+            buffer.write(byteRead)
+        }
+        val line = buffer.toString(Charsets.ISO_8859_1.name())
+        return if (line.endsWith('\r')) line.dropLast(1) else line
+    }
+
     private fun generateWebSocketKey(): String {
         val keyBytes = ByteArray(16)
-        Random.Default.nextBytes(keyBytes)
+        secureRandom.nextBytes(keyBytes)
         return Base64.encodeToString(keyBytes, Base64.NO_WRAP)
     }
 
@@ -2157,9 +2245,14 @@ class AndroidNetworkDiagnosticsRepository(
     ): TrustValidationResult? {
         if (certificates.isEmpty()) return null
         return try {
+            val authType = when (certificates.first().publicKey.algorithm.uppercase(Locale.US)) {
+                "RSA" -> "RSA"
+                "EC" -> "ECDHE_ECDSA"
+                else -> "GENERIC"
+            }
             systemTrustManager.checkServerTrusted(
                 certificates.toTypedArray(),
-                certificates.first().publicKey.algorithm,
+                authType,
             )
             TrustValidationResult(isTrusted = true, errorMessage = null)
         } catch (error: CertificateException) {
@@ -2167,32 +2260,6 @@ class AndroidNetworkDiagnosticsRepository(
                 isTrusted = false,
                 errorMessage = error.message ?: error.javaClass.simpleName,
             )
-        }
-    }
-
-    private fun hostMatchesCertificate(host: String, certificate: X509Certificate): Boolean {
-        val normalizedHost = host.lowercase(Locale.US)
-        val sanMatches = certificate.subjectAlternativeNames
-            ?.mapNotNull { entry ->
-                val type = entry.getOrNull(0) as? Int
-                if (type == 2) entry.getOrNull(1) as? String else null
-            }
-            .orEmpty()
-            .any { pattern -> hostMatchesPattern(normalizedHost, pattern.lowercase(Locale.US)) }
-        if (sanMatches) return true
-        return hostMatchesPattern(
-            normalizedHost,
-            principalLabel(certificate.subjectX500Principal.name).lowercase(Locale.US),
-        )
-    }
-
-    private fun hostMatchesPattern(host: String, pattern: String): Boolean {
-        return when {
-            pattern.startsWith("*.") -> {
-                val suffix = pattern.removePrefix("*.")
-                host.endsWith(".$suffix") && host.count { it == '.' } > suffix.count { it == '.' }
-            }
-            else -> host == pattern
         }
     }
 
@@ -2386,20 +2453,24 @@ class AndroidNetworkDiagnosticsRepository(
         serverIp: String,
         queryType: Int,
     ): List<String> {
-        val query = buildDnsQuery(domain, queryType)
+        val query = DnsWireCodec.buildQuery(domain, queryType)
         val response = ByteArray(512)
         DatagramSocket().use { socket ->
             socket.soTimeout = 3_000
-            socket.send(
-                DatagramPacket(
-                    query,
-                    query.size,
-                    InetSocketAddress(serverIp, 53)
-                )
-            )
+            socket.connect(InetSocketAddress(InetAddress.getByName(serverIp), 53))
+            socket.send(DatagramPacket(query.bytes, query.bytes.size))
             val packet = DatagramPacket(response, response.size)
             socket.receive(packet)
-            return parseDnsResponse(packet.data, packet.length, queryType)
+            val parsed = DnsWireCodec.parseResponse(
+                data = packet.data,
+                length = packet.length,
+                expectedTransactionId = query.transactionId,
+                queryType = queryType,
+            )
+            if (parsed.truncated) {
+                throw IOException("DNS UDP response truncated")
+            }
+            return parsed.addresses
         }
     }
 
@@ -2408,14 +2479,14 @@ class AndroidNetworkDiagnosticsRepository(
         serverIp: String,
         queryType: Int,
     ): List<String> {
-        val query = buildDnsQuery(domain, queryType)
+        val query = DnsWireCodec.buildQuery(domain, queryType)
         Socket().use { socket ->
             socket.soTimeout = 3_000
             socket.connect(InetSocketAddress(serverIp, 53), 3_000)
             val output = socket.getOutputStream()
-            output.write(query.size shr 8)
-            output.write(query.size and 0xFF)
-            output.write(query)
+            output.write(query.bytes.size shr 8)
+            output.write(query.bytes.size and 0xFF)
+            output.write(query.bytes)
             output.flush()
 
             val input = socket.getInputStream()
@@ -2425,6 +2496,9 @@ class AndroidNetworkDiagnosticsRepository(
                 throw SocketTimeoutException("DNS TCP response length not received")
             }
             val length = (high shl 8) or low
+            if (length !in 12..65_535) {
+                throw IOException("Invalid DNS TCP response length: $length")
+            }
             val response = ByteArray(length)
             var offset = 0
             while (offset < length) {
@@ -2435,9 +2509,34 @@ class AndroidNetworkDiagnosticsRepository(
             if (offset != length) {
                 throw SocketTimeoutException("Incomplete DNS TCP response")
             }
-            return parseDnsResponse(response, length, queryType)
+            return DnsWireCodec.parseResponse(
+                data = response,
+                length = length,
+                expectedTransactionId = query.transactionId,
+                queryType = queryType,
+            ).addresses
         }
     }
+}
+
+private const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
+private const val MAX_HTTP_HEADER_LINE_BYTES = 8_192
+private const val MAX_HTTP_HEADERS = 100
+private const val REPORT_RETENTION_MS = 24 * 60 * 60 * 1000L
+private const val MAX_CACHED_REPORTS = 5
+
+private fun NetworkOverview.redactedIfNeeded(includeSensitive: Boolean): NetworkOverview {
+    if (includeSensitive) return this
+    fun mask(value: String): String = if (value == "n/a") value else "[redacted]"
+    return copy(
+        ssid = mask(ssid),
+        bssid = mask(bssid),
+        privateIpAddress = mask(privateIpAddress),
+        gatewayAddress = mask(gatewayAddress),
+        ipv6Address = mask(ipv6Address),
+        dnsServers = dnsServers.map(::mask),
+        carrierName = mask(carrierName),
+    )
 }
 
 private fun ConnectivityTestResult.toWebsiteAccessibilityStatus(): WebsiteAccessibilityStatus {
@@ -2504,91 +2603,10 @@ private fun Int.toSignalQualityLabel(): String {
 
 private fun Long.toMillis(): Long = this / 1_000_000
 
-private fun buildDnsQuery(domain: String, queryType: Int): ByteArray {
-    val output = ByteArrayOutputStream()
-    output.write(
-        byteArrayOf(
-            0x12, 0x34, 0x01, 0x00,
-            0x00, 0x01, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00,
-        )
-    )
-    domain.split(".").forEach { label ->
-        output.write(label.length)
-        output.write(label.toByteArray(Charsets.US_ASCII))
-    }
-    output.write(0x00)
-    output.write(byteArrayOf((queryType shr 8).toByte(), (queryType and 0xFF).toByte(), 0x00, 0x01))
-    return output.toByteArray()
-}
-
-private fun parseDnsResponse(data: ByteArray, length: Int, queryType: Int): List<String> {
-    val buffer = ByteBuffer.wrap(data, 0, length).order(ByteOrder.BIG_ENDIAN)
-    val flags = buffer.getShort(2).toInt() and 0xFFFF
-    val responseCode = flags and 0x000F
-    if (responseCode != 0) {
-        throw IllegalStateException(dnsResponseCodeMessage(responseCode))
-    }
-    buffer.position(4)
-    val questionCount = buffer.short.toInt() and 0xFFFF
-    val answerCount = buffer.short.toInt() and 0xFFFF
-    buffer.position(12)
-
-    repeat(questionCount) {
-        skipDnsName(buffer)
-        buffer.position(buffer.position() + 4)
-    }
-
-    val addresses = mutableListOf<String>()
-    repeat(answerCount) {
-        skipDnsName(buffer)
-        val type = buffer.short.toInt() and 0xFFFF
-        buffer.short
-        buffer.int
-        val dataLength = buffer.short.toInt() and 0xFFFF
-        if (type == 1 && queryType == 1 && dataLength == 4) {
-            val octets = ByteArray(4)
-            buffer.get(octets)
-            addresses += octets.joinToString(".") { (it.toInt() and 0xFF).toString() }
-        } else if (type == 28 && queryType == 28 && dataLength == 16) {
-            val octets = ByteArray(16)
-            buffer.get(octets)
-            InetAddress.getByAddress(octets).hostAddress?.let(addresses::add)
-        } else {
-            buffer.position(buffer.position() + dataLength)
-        }
-    }
-
-    return addresses.distinct()
-}
-
-private fun skipDnsName(buffer: ByteBuffer) {
-    while (buffer.hasRemaining()) {
-        val length = buffer.get().toInt() and 0xFF
-        when {
-            length == 0 -> return
-            length and 0xC0 == 0xC0 -> {
-                buffer.get()
-                return
-            }
-            else -> buffer.position(buffer.position() + length)
-        }
-    }
-}
-
 private fun extractDnsResponseCode(message: String?): Int? {
     return when {
         message?.contains("NXDOMAIN", ignoreCase = true) == true -> 3
         else -> null
-    }
-}
-
-private fun dnsResponseCodeMessage(code: Int): String {
-    return when (code) {
-        3 -> "NXDOMAIN"
-        2 -> "SERVFAIL"
-        5 -> "REFUSED"
-        else -> "DNS error code $code"
     }
 }
 

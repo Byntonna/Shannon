@@ -331,6 +331,12 @@
     <string name="report_section_tls">TLS</string>
     <string name="report_section_traceroute">Трассировка</string>
     <string name="report_section_websites">Сайты</string>
+    <string name="report_include_sensitive_title">Включать сетевые идентификаторы</string>
+    <string name="report_include_sensitive_subtitle">По умолчанию скрывает SSID, BSSID, локальные IP, шлюз, DNS-серверы и оператора.</string>
+    <string name="report_sensitive_confirm_title">Включить конфиденциальные данные сети?</string>
+    <string name="report_sensitive_confirm_message">Вы уверены, что хотите включить эту опцию? Если её включить, в экспортируемый отчёт попадут такие данные, как SSID Wi-Fi, BSSID (MAC-адрес роутера), локальные адреса IPv4/IPv6, адрес шлюза, DNS-серверы и название оператора связи.</string>
+    <string name="report_sensitive_confirm_enable">Включить</string>
+    <string name="report_sensitive_confirm_cancel">Отмена</string>
 
     <string name="sni_description">Сравните рукопожатия с обычным SNI, альтернативным SNI, без SNI и со случайным SNI, чтобы найти признаки выборочного вмешательства в TLS и MITM.</string>
     <string name="sni_error_rst_detected">@string/error_rst_detected</string>

@@ -103,6 +103,7 @@ fun NetworkDiagnosticsScreen(
     onRunPing: () -> Unit,
     onUpdateTracerouteHost: (String) -> Unit,
     onRunTraceroute: () -> Unit,
+    onSetIncludeSensitiveReportData: (Boolean) -> Unit,
     onExportReport: (ReportFormat) -> Unit,
     onOpenAboutShannon: () -> Unit,
 ) {
@@ -263,6 +264,7 @@ fun NetworkDiagnosticsScreen(
                     lastFormat = uiState.lastReportFormat,
                     exportedReportName = uiState.exportedReportName,
                     error = uiState.reportError,
+                    includeSensitiveData = uiState.includeSensitiveReportData,
                     availableSections = listOfNotNull(
                         uiState.overview?.let { stringResource(R.string.report_section_overview) },
                         uiState.testResult?.let { stringResource(R.string.report_section_connectivity) },
@@ -276,6 +278,7 @@ fun NetworkDiagnosticsScreen(
                             stringResource(R.string.report_section_websites)
                         },
                     ),
+                    onSetIncludeSensitiveData = onSetIncludeSensitiveReportData,
                     onExport = onExportReport,
                 )
                 DiagnosticsDestination.WebsiteAccessibility -> WebsiteAccessibilityScreen(

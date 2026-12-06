@@ -17,4 +17,5 @@ data class NetworkDiagnosticReport(
     val pingResult: PingResult?,
     val tracerouteResult: TracerouteResult?,
     val timestamp: Long,
+    val includeSensitiveNetworkDetails: Boolean = false,
 )

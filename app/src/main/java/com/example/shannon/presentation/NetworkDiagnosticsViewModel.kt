@@ -597,6 +597,10 @@ class NetworkDiagnosticsViewModel(
         }
     }
 
+    fun setIncludeSensitiveReportData(include: Boolean) {
+        _uiState.update { it.copy(includeSensitiveReportData = include) }
+    }
+
     fun exportReport(format: ReportFormat) {
         if (_uiState.value.isExportingReport) return
         viewModelScope.launch {
@@ -790,6 +794,7 @@ class NetworkDiagnosticsViewModel(
             pingResult = state.pingResult,
             tracerouteResult = state.tracerouteResult,
             timestamp = System.currentTimeMillis(),
+            includeSensitiveNetworkDetails = state.includeSensitiveReportData,
         )
     }
 
