@@ -1,0 +1,108 @@
+name: Release APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    name: Build Signed Split APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Decode and validate release keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.SHANNON_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.SHANNON_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SHANNON_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.SHANNON_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KEYSTORE_PASS" ] || [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "Missing one or more required signing secrets (SHANNON_KEYSTORE_BASE64, SHANNON_KEYSTORE_PASSWORD, SHANNON_KEY_ALIAS, SHANNON_KEY_PASSWORD)."
+            exit 1
+          fi
+          KEYSTORE_PATH="$RUNNER_TEMP/shannon-release.jks"
+          printf '%s' "$KEYSTORE_B64" | tr -d '\r\n ' | base64 --decode > "$KEYSTORE_PATH"
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass "$KEYSTORE_PASS" -alias "$KEY_ALIAS" > /dev/null
+          echo "SHANNON_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: Run unit tests and build signed split APKs
+        env:
+          SHANNON_KEYSTORE_PASSWORD: ${{ secrets.SHANNON_KEYSTORE_PASSWORD }}
+          SHANNON_KEY_ALIAS: ${{ secrets.SHANNON_KEY_ALIAS }}
+          SHANNON_KEY_PASSWORD: ${{ secrets.SHANNON_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+
+      - name: Verify signed APKs and prepare release artifacts
+        run: |
+          set -euo pipefail
+          APK_DIR="app/build/outputs/apk/release"
+          if compgen -G "$APK_DIR/*-unsigned.apk" > /dev/null; then
+            echo "Found unexpected unsigned APK files in $APK_DIR"
+            ls -la "$APK_DIR"
+            exit 1
+          fi
+
+          APKSIGNER="$(ls -1 "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "apksigner not found under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME}"
+          else
+            VERSION="dev-${GITHUB_SHA::7}"
+          fi
+          echo "RELEASE_VERSION=$VERSION" >> "$GITHUB_ENV"
+
+          mkdir -p release-artifacts
+          for ABI in arm64-v8a armeabi-v7a x86_64 x86; do
+            SRC_APK="$APK_DIR/app-${ABI}-release.apk"
+            if [ ! -f "$SRC_APK" ]; then
+              echo "Missing expected APK: $SRC_APK"
+              exit 1
+            fi
+            "$APKSIGNER" verify --print-certs "$SRC_APK"
+            cp "$SRC_APK" "release-artifacts/shannon-${VERSION}-${ABI}.apk"
+          done
+
+          (cd release-artifacts && sha256sum *.apk > SHA256SUMS.txt)
+          ls -lh release-artifacts/
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: shannon-apks-${{ env.RELEASE_VERSION }}
+          path: release-artifacts/*
+
+      - name: Create GitHub Release for version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: release-artifacts/*
+
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/shannon-release.jks"
