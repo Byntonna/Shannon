@@ -17,6 +17,17 @@
 
 ---
 
+## Скриншоты
+
+<p align="center">
+  <img src="docs/screenshots/home.jpg" width="24%" alt="Главный экран Shannon со сводкой состояния сети и списком инструментов" />
+  <img src="docs/screenshots/sni_mitm.jpg" width="24%" alt="Экран анализа фильтрации SNI и признаков MITM" />
+  <img src="docs/screenshots/website_accessibility.jpg" width="24%" alt="Экран проверки доступности сайтов с пресетами и своими целями" />
+  <img src="docs/screenshots/protocol_analysis.jpg" width="24%" alt="Экран анализа протоколов HTTP/1.1, HTTP/2, HTTP/3 и WebSocket" />
+</p>
+
+---
+
 ## Возможности
 
 - **Обзор сети и сводная карточка**

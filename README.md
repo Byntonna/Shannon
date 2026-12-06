@@ -17,6 +17,17 @@ Basic utilities like `ping` only show whether ICMP echoes return. Shannon combin
 
 ---
 
+## Screenshots
+
+<p align="center">
+  <img src="docs/screenshots/home.jpg" width="24%" alt="Shannon home screen with network status summary and diagnostics tools" />
+  <img src="docs/screenshots/sni_mitm.jpg" width="24%" alt="SNI filtering and MITM analysis screen" />
+  <img src="docs/screenshots/website_accessibility.jpg" width="24%" alt="Website accessibility testing with presets and custom targets" />
+  <img src="docs/screenshots/protocol_analysis.jpg" width="24%" alt="Protocol analysis results for HTTP/1.1, HTTP/2, HTTP/3, and WebSocket" />
+</p>
+
+---
+
 ## Features
 
 - **Network Overview & Summary Card**
