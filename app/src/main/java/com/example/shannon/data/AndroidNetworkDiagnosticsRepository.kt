@@ -49,6 +49,10 @@ import com.example.shannon.domain.model.TlsObservation
 import com.example.shannon.domain.model.TlsVersionSupport
 import com.example.shannon.domain.model.TracerouteHop
 import com.example.shannon.domain.model.TracerouteResult
+import com.example.shannon.domain.model.WhitelistZoneCheckResult
+import com.example.shannon.domain.model.WhitelistZoneTargetResult
+import com.example.shannon.domain.model.defaultWhitelistZoneTargets
+import com.example.shannon.domain.model.evaluateWhitelistZoneVerdict
 import com.example.shannon.domain.model.WebsiteAccessibilityResult
 import com.example.shannon.domain.model.WebsiteAccessibilityStatus
 import com.example.shannon.domain.model.WebsiteAccessibilityTarget
@@ -471,6 +475,34 @@ class AndroidNetworkDiagnosticsRepository(
             }
         }
 
+    override suspend fun performWhitelistZoneCheck(): WhitelistZoneCheckResult =
+        withContext(Dispatchers.IO) {
+            val results = coroutineScope {
+                defaultWhitelistZoneTargets.map { target ->
+                    async {
+                        val diagnostics = runSingleEndpointTest(
+                            target = ConnectivityTarget(
+                                label = target.name,
+                                url = target.url,
+                            ),
+                            fallbackUsed = false,
+                            fallbackReason = null,
+                        )
+                        WhitelistZoneTargetResult(
+                            target = target,
+                            diagnostics = diagnostics,
+                            accessible = diagnostics.isHttpAccessible(),
+                        )
+                    }
+                }.awaitAll()
+            }
+            WhitelistZoneCheckResult(
+                verdict = evaluateWhitelistZoneVerdict(results),
+                results = results,
+                checkedAt = results.firstOrNull()?.diagnostics?.checkedAt ?: nowTimestamp(),
+            )
+        }
+
     override suspend fun performDnsAnalysis(domain: String): DnsAnalysisResult = withContext(Dispatchers.IO) {
         val normalizedDomain = normalizeAndValidateDnsDomain(domain.trim().ifBlank { "example.com" })
         val results = coroutineScope {
@@ -724,17 +756,18 @@ class AndroidNetworkDiagnosticsRepository(
             )
         }
 
-        if (metrics.isHttpsTarget || metrics.secureConnectStarted) {
-            val tlsStep = buildTlsConnectivityStep(metrics)
-            steps += tlsStep
-            if (!tlsStep.success) {
-                return connectivityResult(
-                    target = target,
-                    steps = steps,
-                    fallbackUsed = fallbackUsed,
-                    fallbackReason = fallbackReason,
-                )
-            }
+        val tlsStep = buildTlsConnectivityStep(
+            metrics = metrics,
+            isHttps = metrics.isHttpsTarget || metrics.secureConnectStarted,
+        )
+        steps += tlsStep
+        if (!tlsStep.success) {
+            return connectivityResult(
+                target = target,
+                steps = steps,
+                fallbackUsed = fallbackUsed,
+                fallbackReason = fallbackReason,
+            )
         }
 
         steps += buildHttpConnectivityStep(metrics)
@@ -807,7 +840,17 @@ class AndroidNetworkDiagnosticsRepository(
         }
     }
 
-    private fun buildTlsConnectivityStep(metrics: OkHttpProbeMetrics): ConnectivityStepResult {
+    private fun buildTlsConnectivityStep(
+        metrics: OkHttpProbeMetrics,
+        isHttps: Boolean,
+    ): ConnectivityStepResult {
+        if (!isHttps) {
+            return ConnectivityStepResult(
+                stage = context.getString(R.string.stage_tls),
+                success = true,
+                summary = context.getString(R.string.connectivity_tls_not_applicable),
+            )
+        }
         val message = metrics.failure?.message ?: context.getString(R.string.connectivity_tls_failed)
         return if (metrics.secureConnectFinished) {
             ConnectivityStepResult(
@@ -1139,6 +1182,30 @@ class AndroidNetworkDiagnosticsRepository(
                     }
                 )
             }
+            report.whitelistZoneCheck?.let { whitelist ->
+                put(
+                    "whitelistZoneCheck",
+                    JSONObject().apply {
+                        put("verdict", context.getString(whitelist.verdict.titleResId()))
+                        put("checkedAt", whitelist.checkedAt)
+                        put(
+                            "targets",
+                            JSONArray().apply {
+                                whitelist.results.forEach { result ->
+                                    put(
+                                        JSONObject().apply {
+                                            put("service", result.target.name)
+                                            put("url", result.target.url)
+                                            put("group", context.getString(result.target.group.titleResId()))
+                                            put("accessible", result.accessible)
+                                        }
+                                    )
+                                }
+                            }
+                        )
+                    }
+                )
+            }
             report.pingResult?.let { ping ->
                 put(
                     "ping",
@@ -1261,6 +1328,16 @@ class AndroidNetworkDiagnosticsRepository(
             appendLine("- ${result.serviceName}: ${context.getString(result.status.titleResId())}")
                 }
             }
+            report.whitelistZoneCheck?.let {
+                appendLine()
+                appendLine("## Whitelist zone check")
+                appendLine("- Verdict: ${context.getString(it.verdict.titleResId())}")
+                it.results.forEach { result ->
+                    appendLine(
+                        "- ${result.target.name}: ${if (result.accessible) "accessible" else "unavailable"}"
+                    )
+                }
+            }
         }
     }
 
@@ -1331,6 +1408,10 @@ class AndroidNetworkDiagnosticsRepository(
                 report.websiteAccessibilityResults.forEach { result ->
                     appendLine("${result.serviceName}: ${context.getString(result.status.titleResId())}")
                 }
+            }
+            report.whitelistZoneCheck?.let {
+                appendLine()
+                appendLine("Whitelist zone verdict: ${context.getString(it.verdict.titleResId())}")
             }
         }
     }
@@ -2657,6 +2738,10 @@ private fun ConnectivityTestResult.toWebsiteAccessibilityStatus(): WebsiteAccess
     } else {
         WebsiteAccessibilityStatus.HttpError
     }
+}
+
+private fun ConnectivityTestResult.isHttpAccessible(): Boolean {
+    return steps.firstOrNull { it.stage == "HTTP" }?.success == true
 }
 
 private fun NetworkCapabilities?.toNetworkType(): String {

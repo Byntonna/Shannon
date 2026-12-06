@@ -30,6 +30,8 @@ import com.example.shannon.domain.model.SniMitmAnalysisResult
 import com.example.shannon.domain.model.TlsAnalysisHeuristicStatus
 import com.example.shannon.domain.model.TlsAnalysisResult
 import com.example.shannon.domain.model.TracerouteResult
+import com.example.shannon.domain.model.WhitelistZoneCheckResult
+import com.example.shannon.domain.model.WhitelistZoneVerdict
 import com.example.shannon.domain.model.WebsiteAccessibilityOutcome
 import com.example.shannon.domain.model.WebsiteAccessibilityPreset
 import com.example.shannon.domain.model.WebsiteAccessibilityResult
@@ -44,6 +46,7 @@ import com.example.shannon.domain.usecase.RunProtocolAnalysisUseCase
 import com.example.shannon.domain.usecase.RunSniMitmAnalysisUseCase
 import com.example.shannon.domain.usecase.RunTlsAnalysisUseCase
 import com.example.shannon.domain.usecase.RunTracerouteUseCase
+import com.example.shannon.domain.usecase.RunWhitelistZoneCheckUseCase
 import com.example.shannon.domain.usecase.RunWebsiteAccessibilityTestUseCase
 import com.example.shannon.domain.usecase.ScanPortUseCase
 import com.example.shannon.presentation.model.DiagnosticsDestination
@@ -69,6 +72,7 @@ class NetworkDiagnosticsViewModel(
     private val readNetworkOverview: ReadNetworkOverviewUseCase,
     private val runConnectivityTest: RunConnectivityTestUseCase,
     private val runWebsiteAccessibilityTest: RunWebsiteAccessibilityTestUseCase,
+    private val runWhitelistZoneCheck: RunWhitelistZoneCheckUseCase,
     private val runDnsAnalysis: RunDnsAnalysisUseCase,
     private val runProtocolAnalysis: RunProtocolAnalysisUseCase,
     private val runTlsAnalysis: RunTlsAnalysisUseCase,
@@ -89,6 +93,7 @@ class NetworkDiagnosticsViewModel(
     private var overviewJob: Job? = null
     private var connectivityJob: Job? = null
     private var websiteJob: Job? = null
+    private var whitelistJob: Job? = null
     private var dnsJob: Job? = null
     private var protocolJob: Job? = null
     private var tlsJob: Job? = null
@@ -148,6 +153,13 @@ class NetworkDiagnosticsViewModel(
             DiagnosticsDestination.TracerouteDiagnostics -> Unit
             DiagnosticsDestination.ReportExport -> Unit
             DiagnosticsDestination.About -> Unit
+            DiagnosticsDestination.WhitelistZoneCheck -> {
+                if (_uiState.value.whitelistZoneCheckResult == null &&
+                    !_uiState.value.isRunningWhitelistZoneCheck
+                ) {
+                    launchWhitelistZoneCheck()
+                }
+            }
             DiagnosticsDestination.WebsiteAccessibility -> {
                 if (_uiState.value.websiteAccessibilityResults.isEmpty() &&
                     !_uiState.value.isRunningWebsiteAccessibility
@@ -179,6 +191,7 @@ class NetworkDiagnosticsViewModel(
 
         connectivityJob?.cancel()
         websiteJob?.cancel()
+        whitelistJob?.cancel()
         dnsJob?.cancel()
         tlsJob?.cancel()
         sniJob?.cancel()
@@ -190,6 +203,7 @@ class NetworkDiagnosticsViewModel(
                         isRunningHomeSummaryCheck = true,
                         isRunning = true,
                         isRunningWebsiteAccessibility = true,
+                        isRunningWhitelistZoneCheck = true,
                         isRunningDnsAnalysis = true,
                         isRunningTlsAnalysis = true,
                         isRunningSniMitmAnalysis = true,
@@ -199,54 +213,58 @@ class NetworkDiagnosticsViewModel(
                 val initialState = _uiState.value
                 val websiteTargets = summaryWebsiteTargets(initialState)
 
-                val (overviewResult, connectivityResult, websiteResult, dnsResult, tlsResult, sniResult) =
-                    coroutineScope {
-                        val overviewDeferred = async { safeRun { readNetworkOverview() } }
-                        val connectivityDeferred = async {
-                            safeRun { runConnectivityTest(initialState.selectedTargetPreset) }
-                        }
-                        val websiteDeferred = async {
-                            safeRun { runWebsiteAccessibilityTest(websiteTargets) }
-                        }
-                        val dnsDeferred = async {
-                            safeRun { runDnsAnalysis(initialState.dnsAnalysisDomain) }
-                        }
-                        val tlsDeferred = async { safeRun { runTlsAnalysis() } }
-                        val sniDeferred = async { safeRun { runSniMitmAnalysis() } }
-
-                        SummaryProbeResults(
-                            overview = overviewDeferred.await(),
-                            connectivity = connectivityDeferred.await(),
-                            websites = websiteDeferred.await(),
-                            dns = dnsDeferred.await(),
-                            tls = tlsDeferred.await(),
-                            sni = sniDeferred.await(),
-                        )
+                val probeResults = coroutineScope {
+                    val overviewDeferred = async { safeRun { readNetworkOverview() } }
+                    val connectivityDeferred = async {
+                        safeRun { runConnectivityTest(initialState.selectedTargetPreset) }
                     }
+                    val websiteDeferred = async {
+                        safeRun { runWebsiteAccessibilityTest(websiteTargets) }
+                    }
+                    val whitelistDeferred = async { safeRun { runWhitelistZoneCheck() } }
+                    val dnsDeferred = async {
+                        safeRun { runDnsAnalysis(initialState.dnsAnalysisDomain) }
+                    }
+                    val tlsDeferred = async { safeRun { runTlsAnalysis() } }
+                    val sniDeferred = async { safeRun { runSniMitmAnalysis() } }
 
-                _uiState.update { state ->
-                    state.copy(
-                        overview = overviewResult ?: state.overview,
-                        testResult = connectivityResult ?: state.testResult,
-                        websiteAccessibilityResults = websiteResult ?: state.websiteAccessibilityResults,
-                        dnsAnalysisResult = dnsResult ?: state.dnsAnalysisResult,
-                        tlsAnalysisResult = tlsResult ?: state.tlsAnalysisResult,
-                        sniMitmAnalysisResult = sniResult ?: state.sniMitmAnalysisResult,
+                    SummaryProbeResults(
+                        overview = overviewDeferred.await(),
+                        connectivity = connectivityDeferred.await(),
+                        websites = websiteDeferred.await(),
+                        whitelist = whitelistDeferred.await(),
+                        dns = dnsDeferred.await(),
+                        tls = tlsDeferred.await(),
+                        sni = sniDeferred.await(),
                     )
                 }
 
-                connectivityResult?.let { persistHomeStatus(connectivityDashboardStatus(it)) }
-                if (!websiteResult.isNullOrEmpty()) {
-                    persistHomeStatus(websiteDashboardStatus(websiteResult))
+                _uiState.update { state ->
+                    state.copy(
+                        overview = probeResults.overview ?: state.overview,
+                        testResult = probeResults.connectivity ?: state.testResult,
+                        websiteAccessibilityResults = probeResults.websites ?: state.websiteAccessibilityResults,
+                        whitelistZoneCheckResult = probeResults.whitelist ?: state.whitelistZoneCheckResult,
+                        dnsAnalysisResult = probeResults.dns ?: state.dnsAnalysisResult,
+                        tlsAnalysisResult = probeResults.tls ?: state.tlsAnalysisResult,
+                        sniMitmAnalysisResult = probeResults.sni ?: state.sniMitmAnalysisResult,
+                    )
                 }
-                dnsResult?.let { persistHomeStatus(dnsDashboardStatus(it)) }
-                tlsResult?.let { persistHomeStatus(tlsDashboardStatus(it)) }
-                sniResult?.let { persistHomeStatus(sniDashboardStatus(it)) }
+
+                probeResults.connectivity?.let { persistHomeStatus(connectivityDashboardStatus(it)) }
+                if (!probeResults.websites.isNullOrEmpty()) {
+                    persistHomeStatus(websiteDashboardStatus(probeResults.websites))
+                }
+                probeResults.whitelist?.let { persistHomeStatus(whitelistDashboardStatus(it)) }
+                probeResults.dns?.let { persistHomeStatus(dnsDashboardStatus(it)) }
+                probeResults.tls?.let { persistHomeStatus(tlsDashboardStatus(it)) }
+                probeResults.sni?.let { persistHomeStatus(sniDashboardStatus(it)) }
             } finally {
                 _uiState.update {
                     it.copy(
                         isRunning = false,
                         isRunningWebsiteAccessibility = false,
+                        isRunningWhitelistZoneCheck = false,
                         isRunningDnsAnalysis = false,
                         isRunningTlsAnalysis = false,
                         isRunningSniMitmAnalysis = false,
@@ -788,6 +806,24 @@ class NetworkDiagnosticsViewModel(
         }
     }
 
+    fun launchWhitelistZoneCheck() {
+        if (_uiState.value.isRunningWhitelistZoneCheck) return
+        whitelistJob = viewModelScope.launch {
+            _uiState.update { it.copy(isRunningWhitelistZoneCheck = true) }
+            try {
+                val result = runWhitelistZoneCheck()
+                _uiState.update { it.copy(whitelistZoneCheckResult = result) }
+                persistHomeStatus(whitelistDashboardStatus(result))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Avoid crashing UI on unexpected whitelist probe errors.
+            } finally {
+                _uiState.update { it.copy(isRunningWhitelistZoneCheck = false) }
+            }
+        }
+    }
+
     fun selectWebsitePreset(preset: WebsiteAccessibilityPreset) {
         websiteJob?.cancel()
         _uiState.update {
@@ -886,6 +922,7 @@ class NetworkDiagnosticsViewModel(
         val overview: com.example.shannon.domain.model.NetworkOverview?,
         val connectivity: com.example.shannon.domain.model.ConnectivityTestResult?,
         val websites: List<WebsiteAccessibilityResult>?,
+        val whitelist: WhitelistZoneCheckResult?,
         val dns: DnsAnalysisResult?,
         val tls: TlsAnalysisResult?,
         val sni: SniMitmAnalysisResult?,
@@ -900,6 +937,7 @@ class NetworkDiagnosticsViewModel(
             tlsAnalysis = state.tlsAnalysisResult,
             sniMitmAnalysis = state.sniMitmAnalysisResult,
             websiteAccessibilityResults = state.websiteAccessibilityResults,
+            whitelistZoneCheck = state.whitelistZoneCheckResult,
             pingResult = state.pingResult,
             tracerouteResult = state.tracerouteResult,
             timestamp = System.currentTimeMillis(),
@@ -951,6 +989,28 @@ class NetworkDiagnosticsViewModel(
         }
         return HomeDashboardStatus(
             key = HomeDashboardStatusKey.WebsiteAccessibility,
+            text = text,
+            tone = tone,
+        )
+    }
+
+    private fun whitelistDashboardStatus(result: WhitelistZoneCheckResult): HomeDashboardStatus {
+        val (text, tone) = when (result.verdict) {
+            WhitelistZoneVerdict.InWhitelistZone -> {
+                appContext.getString(R.string.whitelist_home_status_in_zone) to HomeDashboardStatusTone.Error
+            }
+            WhitelistZoneVerdict.OutsideWhitelistZone -> {
+                appContext.getString(R.string.whitelist_home_status_outside_zone) to HomeDashboardStatusTone.Positive
+            }
+            WhitelistZoneVerdict.NoWhitelistDetectedButReferenceBlocked -> {
+                appContext.getString(R.string.whitelist_home_status_reference_blocked) to HomeDashboardStatusTone.Warning
+            }
+            WhitelistZoneVerdict.Inconclusive -> {
+                appContext.getString(R.string.whitelist_home_status_inconclusive) to HomeDashboardStatusTone.Neutral
+            }
+        }
+        return HomeDashboardStatus(
+            key = HomeDashboardStatusKey.WhitelistZoneCheck,
             text = text,
             tone = tone,
         )
@@ -1078,6 +1138,7 @@ class NetworkDiagnosticsViewModel(
                 readNetworkOverview = appContainer.readNetworkOverview,
                 runConnectivityTest = appContainer.runConnectivityTest,
                 runWebsiteAccessibilityTest = appContainer.runWebsiteAccessibilityTest,
+                runWhitelistZoneCheck = appContainer.runWhitelistZoneCheck,
                 runDnsAnalysis = appContainer.runDnsAnalysis,
                 runProtocolAnalysis = appContainer.runProtocolAnalysis,
                 runTlsAnalysis = appContainer.runTlsAnalysis,
